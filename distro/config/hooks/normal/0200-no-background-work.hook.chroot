@@ -16,11 +16,14 @@ mask() {
 # activation too. The unit has no [Install] section, so unmasking does not
 # start it at boot; packagekitd is D-Bus activated by the store and exits after
 # its idle timeout. Only the offline-update mechanism stays masked - Reawakening
-# installs updates from Settings, on the user's command.
+# installs feature updates from Settings, on the user's command.
+#
+# apt-daily-upgrade.timer and unattended-upgrades.service are deliberately *not*
+# masked since Round 18: they are how Debian security patches install on their
+# own. They are timers, not daemons - a short-lived process once a day, with
+# the security-only policy in 51-refurb-security - so a 2 GB machine sees no
+# resident cost, and no feature upgrade is ever installed behind the user.
 mask \
-    apt-daily-upgrade.timer \
-    apt-daily-upgrade.service \
-    unattended-upgrades.service \
     packagekit-offline-update.service \
     fwupd.service \
     fwupd-refresh.timer \
@@ -41,9 +44,32 @@ mask \
     evolution-calendar-factory.service \
     evolution-source-registry.service
 
+# Round 18 needs the security-update units: an r17 rootfs still carries the
+# /dev/null masks an earlier round wrote, and a mask beats `systemctl enable`.
+# Remove exactly those three links, then enable the timer below.
+for unit in apt-daily-upgrade.timer apt-daily-upgrade.service \
+            unattended-upgrades.service; do
+    if [ -L "/etc/systemd/system/$unit" ]; then
+        rm -f "/etc/systemd/system/$unit"
+    fi
+done
+
 # The daily *metadata* refresh is kept: it is a short-lived process once a day,
 # it never installs anything, and it is what makes "check for updates" instant.
 systemctl enable apt-daily.timer >/dev/null 2>&1 || true
+# Security installs ride the same schedule. Debian's apt.systemd.daily takes a
+# lock, so this can never run alongside an install the user started, and the
+# timer does not wake a suspended machine.
+systemctl enable apt-daily-upgrade.timer >/dev/null 2>&1 || true
+ln -sf /usr/lib/systemd/system/apt-daily-upgrade.timer \
+       /etc/systemd/system/timers.target.wants/apt-daily-upgrade.timer
+mkdir -p /etc/systemd/system/apt-daily-upgrade.timer.d
+cat > /etc/systemd/system/apt-daily-upgrade.timer.d/10-refurb-security.conf <<'CONF'
+[Timer]
+# Never wake the machine for a security update; run at the next boot instead.
+WakeSystem=false
+Persistent=true
+CONF
 
 # No automatic application restarts and no memory-hungry coredumps.
 mkdir -p /etc/systemd/coredump.conf.d

@@ -21,6 +21,21 @@
     <policy>cursor</policy>
   </placement>
 
+  <!-- Window snapping. Round 18: the compositor already snapped to the left
+       and right halves, but only when the pointer ended within one pixel of
+       the edge, so in practice it almost never triggered. 24 px is a target
+       the pointer can actually hit; the preview overlay also appears after
+       100 ms instead of 500 ms, which is what makes it feel like a snap and
+       not an afterthought. Top-edge snapping still maximizes. -->
+  <snapping>
+    <range>24</range>
+    <overlay>
+      <enabled>yes</enabled>
+      <delay><inner>100</inner><outer>100</outer></delay>
+    </overlay>
+    <topMaximize>yes</topMaximize>
+  </snapping>
+
   <theme>
     <!-- This theme ships in the image (usr/share/themes/refurb). The r8 image
          asked for "Clearlooks", which is not installed, so labwc fell back to

@@ -1,0 +1,18 @@
+// Reawakening OS keyboard options.
+//
+// Selected with XKB_DEFAULT_OPTIONS=refurb:ralt_super, which refurb-session
+// exports before labwc starts (see Settings → Keyboard). Only Right Alt is
+// remapped: Left Alt keeps Mod1, so Alt+Tab, Alt+F4 and Alt+Z are untouched.
+//
+// `modifier_map Mod4` is what labwc's `W-` keybinds match, so every existing
+// Super shortcut (launcher, settings, lock, snapping, maximize) follows the
+// chosen key without a second set of keybinds.
+
+partial modifier_keys
+xkb_symbols "ralt_super" {
+    key <RALT> {
+        type[Group1] = "ONE_LEVEL",
+        symbols[Group1] = [ Super_L ]
+    };
+    modifier_map Mod4 { <RALT> };
+};

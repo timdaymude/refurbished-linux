@@ -1549,6 +1549,39 @@ impl Session {
                 self.redraw_bars();
                 self.invalidate(Some(Surface::Settings));
             }
+            Action::TaskbarAlign(align) => {
+                if let Err(e) = prefs::set_taskbar(align) {
+                    eprintln!("refurb-shell: could not remember the taskbar alignment: {e}");
+                }
+                self.app.st.taskbar_align = align;
+                self.redraw_bars();
+                self.invalidate(Some(Surface::Settings));
+            }
+            Action::SuperKey(key) => {
+                // Only the preference changes here. refurb-session reads it and
+                // exports the XKB option before labwc starts, which is why the
+                // panel says to sign out.
+                if let Err(e) = prefs::set_super_key(key) {
+                    eprintln!("refurb-shell: could not remember the Super key: {e}");
+                }
+                self.app.st.super_key = key;
+                self.invalidate(Some(Surface::Settings));
+            }
+            Action::SecurityAutoToggle => {
+                let wanted = !self.app.st.status.security_auto;
+                match system::set_security_auto(wanted) {
+                    Ok(()) => {
+                        self.app.st.status.security_auto = wanted;
+                        self.app.st.updates_note.push(if wanted {
+                            "Automatic security updates are on.".to_string()
+                        } else {
+                            "Automatic security updates are off.".to_string()
+                        });
+                    }
+                    Err(e) => self.app.st.updates_note.push(e),
+                }
+                self.invalidate(Some(Surface::Settings));
+            }
             Action::DisplaySelect(index) => {
                 if index < self.app.st.display.outputs.len() {
                     self.app.st.display.selected = index;

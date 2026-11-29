@@ -26,6 +26,7 @@ full per-release report.
 | 0.3.0-r17 wallpapers, Set as Desktop Wallpaper, multi-monitor panel, 12/24-hour clock, boot menu scaling **(prerelease)** | 1,263,861,760 | `b6941bf5b57b5f9952d4df469fef8f31af720c9f6f05570d0a2c58737459395a` | `v0.3.0-r17` — `reawakening-os-0.3.0-r17-amd64.iso` | none (release is the copy) |
 | 0.3.0-r17.1 graphical UEFI menu, live installer shortcut, every app on the desktop, per-monitor launches **(prerelease)** | 1,272,578,048 | `007318ce6d733d643c61030ca30b77de333c0ee783110a9ec84cb36de312ddbf` | `v0.3.0-r17.1` — `reawakening-os-0.3.0-r17.1-amd64.iso` | none (release is the copy) |
 | 0.3.0-r17.2 USB boot: the medium is found by four routes, and the UEFI initrd handover works **(prerelease)** | 1,272,578,048 | `44f8bdf7e5f90349f5ff47a55c1a0b8c8e72243a408e65ae27bc0694c803159e` | `v0.3.0-r17.2` — `reawakening-os-0.3.0-r17.2-amd64.iso` | none (release is the copy) |
+| 0.3.0-r18 automatic security updates, centred taskbar, forgiving snapping, Right Alt as Super, Desktop Preferences hidden **(prerelease)** | 1,293,287,424 | `7139cec308dc7a9f2294fed932cc55bf11917573efcb102e019423bb41954bd0` | `v0.3.0-r18` — `reawakening-os-0.3.0-r18-amd64.iso` | none (release is the copy) |
 
 ## Naming
 
@@ -39,6 +40,17 @@ applies to new images only.
 
 ## How each one was verified
 
+- **r18**: published as a prerelease with the ISO and its `.sha256` report.
+  Verified from the shipped ISO: `filesystem.squashfs` was extracted from it and
+  the corrected Welcome text, the security policy and a `refurb-shell` binary
+  carrying the new Settings strings were read back; UEFI USB boot reached the
+  live desktop with the centred bar and the one-time security notice; UEFI
+  optical and BIOS boots reached the login prompt; Settings → Updates,
+  Appearance and Keyboard were pressed on the live image (the toggle switched
+  to Off and logged it, Left moved the bar, Right Alt showed the AltGr warning);
+  `cargo test` 60 passed and `check-config.sh` passed with a new r18 group. Not
+  proven: the daily security timer never ran, snapping and the Super-key remap
+  were not driven, no clean install was made — see `round-18.md`.
 - **r17.2**: published as a prerelease with the ISO and its `.sha256` report.
   Verified from the shipped image in QEMU: the branded menu, kernel 6.12.118
   loading with its initrd and the live desktop when booted from a virtual

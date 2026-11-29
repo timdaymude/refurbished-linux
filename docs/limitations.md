@@ -402,3 +402,35 @@ OS. It is ordered by how much it could hurt.
   verified for r17.1.
 - **No desktop, installer, store or hardware test was repeated** for r17.2,
   because no code behind them changed. Those results stand from r17.1.
+
+## Round 18 additions
+
+- **The security timer has never actually run.** The test guest has no network
+  and no day has passed. What was verified is the configuration (security origin
+  only, no automatic reboot, no pruning), that the timer is enabled rather than
+  masked, and that the Settings switch writes the file and reports the state.
+  The first real proof is an installed machine that receives a security upload
+  with nobody touching it; if it does not, check
+  `systemctl list-timers apt-daily-upgrade` and
+  `/var/log/unattended-upgrades/` before anything else.
+- **The one-time security notice appears at every live boot**, not once: a live
+  session starts with a fresh home directory, so `~/.config/reawakening/` is new
+  each time. On an installed system the marker survives and the notice appears
+  once.
+- **Snapping and the Right Alt remap were not driven end to end.** No
+  drag-to-edge or sign-out/back-in cycle was performed in QEMU. The 24 px range
+  and 100 ms overlay delay are labwc's own settings and the XKB option is wired
+  through `refurb-session` and the evdev rules, both checked statically by
+  `scripts/check-config.sh`; the pages render and respond. How snapping and the
+  remap feel is the owner's test.
+- **Right Alt is AltGr on many layouts.** Choosing it deliberately overrides
+  AltGr; the panel warns that characters such as `@` or `€` may stop working, and
+  the choice is per-user and reversible on the same page.
+- **The taskbar alignment is one setting for the whole session.** It is saved in
+  `~/.config/reawakening/taskbar` and every monitor's bar follows it; there is no
+  per-monitor alignment. The status cluster always stays on the right.
+- **No clean install was made this round**, so installed disk usage is not
+  measured and the Calamares path was not re-run. The installer, the store, the
+  wallpaper picker and the desktop shortcuts are unchanged from r17.2.
+- **Craig's Chromebook and a second physical monitor** remain untested. The USB
+  boot fixes are r17.2's and were not changed.

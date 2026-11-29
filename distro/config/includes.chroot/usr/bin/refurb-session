@@ -56,4 +56,27 @@ if [ ! -f "$welcome_marker" ] && mkdir -p "$HOME/.config/refurb" 2>/dev/null \
         "file:///usr/share/refurb/welcome/index.html" ) >/dev/null 2>&1 &
 fi
 
+# Settings → Keyboard: Right Alt as Super. labwc builds the keymap from these
+# variables before it creates a window, which is why the panel says a change
+# takes effect at the next sign-in.
+super_key=$(cat "$HOME/.config/reawakening/super_key" 2>/dev/null || true)
+if [ "$super_key" = "ralt" ]; then
+    case " ${XKB_DEFAULT_OPTIONS:-} " in
+        *" refurb:ralt_super "*) ;;
+        *) export XKB_DEFAULT_OPTIONS="${XKB_DEFAULT_OPTIONS:-} refurb:ralt_super" ;;
+    esac
+fi
+
+# Round 18 switched automatic security updates on for every machine. A system
+# that predates the switch says so once, in plain words, instead of changing
+# behaviour silently; the on/off control is in Settings → Updates.
+notice="$HOME/.config/reawakening/security-auto-noticed"
+if [ ! -f "$notice" ] && mkdir -p "$HOME/.config/reawakening" 2>/dev/null \
+        && : > "$notice" 2>/dev/null; then
+    ( sleep 15; notify-send -a "Reawakening OS" \
+        "Security updates now install automatically" \
+        "Debian security patches install in the background, at most once a day. Nothing restarts the computer. You can turn this off in Settings → Updates." \
+    ) >/dev/null 2>&1 &
+fi
+
 exec /usr/lib/refurb/session-launch

@@ -48,6 +48,11 @@ rtkit
 curl
 apt
 dpkg
+# Round 18: Debian security patches install on their own from the daily
+# apt-daily timer. Policy (security archive only, never a reboot, no dependency
+# pruning) ships in /etc/apt/apt.conf.d/51-refurb-security; Settings → Updates
+# switches it off by writing 99-refurb-security-auto.
+unattended-upgrades
 locales
 tzdata
 console-setup

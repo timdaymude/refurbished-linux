@@ -81,6 +81,7 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
         Section::Remote => remote(cx, pane),
         Section::Display => display(cx, pane),
         Section::Appearance => appearance(cx, pane),
+        Section::Keyboard => keyboard(cx, pane),
         Section::Sound => sound(cx, pane),
         Section::Power => power(cx, pane),
         Section::About => about(cx, pane),
@@ -136,10 +137,10 @@ fn updates(cx: &mut Ctx, pane: Rect) {
         cx,
         pane,
         &mut y,
-        "Reawakening OS does not run an update checker, an update notifier or a \
-         package catalogue service. Debian's daily package-list refresh is \
-         switched off in this image, so nothing reaches the network unless you \
-         press Check, and nothing is installed unless you press Install.",
+        "Debian security patches install on their own, once a day while the \
+         computer is awake: only security, never feature upgrades, and nothing \
+         ever restarts the computer. The buttons below are still the full \
+         updater for everything else.",
     );
     y += 8.0;
 
@@ -196,6 +197,52 @@ fn updates(cx: &mut Ctx, pane: Rect) {
         Action::UpdateInstall,
     );
     y += 48.0;
+
+    // ---- automatic security updates --------------------------------------
+    widgets::divider(cx, pane.x() + 20.0, y, pane.width() - 40.0);
+    y += 12.0;
+    let auto = st.status.security_auto;
+    widgets::section_label(cx, pane.x() + 20.0, y, "Automatic security updates");
+    y += 18.0;
+    widgets::button(
+        cx,
+        render::rect(pane.x() + 20.0, y, 262.0, 32.0),
+        if auto {
+            "On · security patches install"
+        } else {
+            "Off · security patches wait"
+        },
+        if auto {
+            widgets::Style::Primary
+        } else {
+            widgets::Style::Secondary
+        },
+        Action::SecurityAutoToggle,
+    );
+    y += 40.0;
+    paragraph(
+        cx,
+        pane,
+        &mut y,
+        "unattended-upgrades runs from Debian's own apt-daily timer: no resident \
+         process, no wake-up from sleep, and its lock means it never fights an \
+         install you started. Only the security archive is enabled, so ordinary \
+         feature upgrades still wait for you. Nothing reboots on its own.",
+    );
+    if st.status.reboot_required {
+        y += 6.0;
+        cx.t(
+            pane.x() + 20.0,
+            y,
+            20.0,
+            "Restart recommended: an installed update needs a fresh boot to finish.",
+            theme::T_SMALL,
+            MEDIUM,
+            theme::clay(),
+        );
+        y += 24.0;
+    }
+    y += 6.0;
 
     if !st.updates_note.is_empty() {
         let log = render::rect(pane.x() + 20.0, y, pane.width() - 40.0, pane.bottom() - y - 20.0);
@@ -374,6 +421,30 @@ fn appearance(cx: &mut Ctx, pane: Rect) {
         "Appearance",
         "Wallpapers are drawn by the session at every screen's own resolution.",
     );
+    // ---- taskbar alignment ------------------------------------------------
+    // Same window, same styling: the application group moves, the status
+    // cluster on the right stays where it is.
+    widgets::section_label(cx, pane.x() + 20.0, y, "Taskbar alignment");
+    y += 18.0;
+    let mut bx = pane.x() + 20.0;
+    for align in prefs::Taskbar::ALL {
+        widgets::button(
+            cx,
+            render::rect(bx, y, 116.0, 28.0),
+            align.label(),
+            if align == cx.st.taskbar_align {
+                widgets::Style::Primary
+            } else {
+                widgets::Style::Secondary
+            },
+            Action::TaskbarAlign(align),
+        );
+        bx += 124.0;
+    }
+    y += 32.0;
+    widgets::divider(cx, pane.x() + 20.0, y, pane.width() - 40.0);
+    y += 12.0;
+
     let entries = &cx.st.wallpapers;
     let gap = 8.0;
     let cols = 4usize;
@@ -531,6 +602,78 @@ fn appearance(cx: &mut Ctx, pane: Rect) {
         theme::T_SMALL,
         REGULAR,
         theme::ink_faint(),
+    );
+}
+
+/// Keyboard: which key is Super. The choice is applied by the session launcher
+/// as an XKB option before labwc starts, so the shortcuts themselves stay the
+/// ones labwc already has.
+fn keyboard(cx: &mut Ctx, pane: Rect) {
+    let st = cx.st;
+    let mut y = heading(
+        cx,
+        pane,
+        "Keyboard",
+        "The Windows key is Super for the launcher and the window shortcuts.",
+    );
+    widgets::section_label(cx, pane.x() + 20.0, y, "Super key");
+    y += 18.0;
+    let mut bx = pane.x() + 20.0;
+    for key in prefs::SuperKey::ALL {
+        widgets::button(
+            cx,
+            render::rect(bx, y, 156.0, 30.0),
+            key.label(),
+            if key == st.super_key {
+                widgets::Style::Primary
+            } else {
+                widgets::Style::Secondary
+            },
+            Action::SuperKey(key),
+        );
+        bx += 164.0;
+    }
+    y += 44.0;
+
+    if st.super_key == prefs::SuperKey::RightAlt {
+        let warn = render::rect(pane.x() + 20.0, y, pane.width() - 40.0, 54.0);
+        render::round(cx.pm, warn, theme::RADIUS_SM, theme::clay_soft());
+        cx.t(
+            warn.x() + 12.0,
+            warn.y() + 6.0,
+            20.0,
+            "Right Alt also types AltGr characters on many keyboards.",
+            theme::T_SMALL,
+            MEDIUM,
+            theme::clay(),
+        );
+        cx.t(
+            warn.x() + 12.0,
+            warn.y() + 26.0,
+            20.0,
+            "Characters such as @ or € on a German layout may stop working.",
+            theme::T_SMALL,
+            REGULAR,
+            theme::ink_soft(),
+        );
+        y += 64.0;
+    }
+
+    paragraph(
+        cx,
+        pane,
+        &mut y,
+        "Only Right Alt is remapped. Left Alt keeps its normal behaviour, so \
+         Alt+Tab, Alt+F4 and Alt+Z dictation are unchanged.",
+    );
+    y += 8.0;
+    paragraph(
+        cx,
+        pane,
+        &mut y,
+        "The XKB keyboard map is built when the desktop session starts, so sign \
+         out and back in after choosing here. The setting itself is remembered \
+         across reboots.",
     );
 }
 

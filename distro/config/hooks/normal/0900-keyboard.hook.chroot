@@ -1,0 +1,34 @@
+#!/bin/sh
+# Settings → Keyboard can make Right Alt act as Super. xkbcommon resolves
+# XKB_DEFAULT_OPTIONS through the evdev rules file, so the option has to be
+# declared there; the symbols themselves ship in symbols/refurb.
+#
+# The option is only *available*: nothing is remapped unless the user chooses
+# Right Alt, and refurb-session exports XKB_DEFAULT_OPTIONS from that choice
+# before labwc starts. Left Alt is never touched.
+set -e
+
+# Round 18 also owns the security-update units. 0200 removes the old masks, but
+# this hook runs last, so it is the one place a /dev/null mask cannot survive:
+# an upgrade build reuses a rootfs that an older round masked, and a mask beats
+# `systemctl enable`. The timer links are written directly because systemctl
+# inside a build chroot has no bus to talk to.
+for unit in apt-daily-upgrade.timer apt-daily-upgrade.service \
+            unattended-upgrades.service; do
+    if [ -L "/etc/systemd/system/$unit" ]; then
+        rm -f "/etc/systemd/system/$unit"
+    fi
+done
+for unit in apt-daily.timer apt-daily-upgrade.timer; do
+    if [ -f "/usr/lib/systemd/system/$unit" ]; then
+        ln -sf "/usr/lib/systemd/system/$unit" \
+               "/etc/systemd/system/timers.target.wants/$unit"
+    fi
+done
+
+rules=/usr/share/X11/xkb/rules/evdev
+if [ -f "$rules" ] && ! grep -q 'option:refurb:ralt_super' "$rules"; then
+    # Insert directly after the "! option = symbols" header, which is where
+    # xkbcommon looks for option -> symbols mappings.
+    sed -i '0,/^! option[[:space:]]*=/s//&\n* option:refurb:ralt_super\t= +refurb(ralt_super)/' "$rules"
+fi

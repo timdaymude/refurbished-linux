@@ -49,6 +49,76 @@ impl Clock {
     }
 }
 
+/// Where the taskbar's application group sits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Taskbar {
+    /// Launcher, pinned and running applications in the middle of the screen.
+    #[default]
+    Center,
+    /// The same group, starting after the launcher at the left edge.
+    Left,
+}
+
+impl Taskbar {
+    pub const ALL: [Taskbar; 2] = [Taskbar::Center, Taskbar::Left];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Taskbar::Center => "center",
+            Taskbar::Left => "left",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Taskbar::Center => "Center",
+            Taskbar::Left => "Left",
+        }
+    }
+
+    pub fn from_text(text: &str) -> Taskbar {
+        match text.trim() {
+            "left" | "Left" => Taskbar::Left,
+            _ => Taskbar::Center,
+        }
+    }
+}
+
+/// Which key acts as the Windows/Super modifier for the desktop's shortcuts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SuperKey {
+    /// The Windows key, as on every other desktop.
+    #[default]
+    Windows,
+    /// Right Alt, for keyboards without a Windows key.
+    RightAlt,
+}
+
+impl SuperKey {
+    pub const ALL: [SuperKey; 2] = [SuperKey::Windows, SuperKey::RightAlt];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            SuperKey::Windows => "win",
+            SuperKey::RightAlt => "ralt",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SuperKey::Windows => "Windows key",
+            SuperKey::RightAlt => "Right Alt",
+        }
+    }
+
+    pub fn from_text(text: &str) -> SuperKey {
+        match text.trim() {
+            "ralt" | "right-alt" | "RightAlt" => SuperKey::RightAlt,
+            _ => SuperKey::Windows,
+        }
+    }
+}
+
 fn config_dir() -> Option<PathBuf> {
     match std::env::var_os("XDG_CONFIG_HOME") {
         Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
@@ -75,6 +145,46 @@ pub fn set_clock(clock: Clock) -> io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     std::fs::write(path, format!("{}\n", clock.id()))
+}
+
+fn pref_path(name: &str) -> Option<PathBuf> {
+    Some(config_dir()?.join("reawakening").join(name))
+}
+
+fn read_pref(name: &str) -> Option<String> {
+    std::fs::read_to_string(pref_path(name)?).ok()
+}
+
+fn write_pref(name: &str, value: &str) -> io::Result<()> {
+    let Some(path) = pref_path(name) else {
+        return Ok(());
+    };
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, format!("{value}\n"))
+}
+
+pub fn taskbar() -> Taskbar {
+    read_pref("taskbar")
+        .map(|text| Taskbar::from_text(&text))
+        .unwrap_or_default()
+}
+
+pub fn set_taskbar(alignment: Taskbar) -> io::Result<()> {
+    write_pref("taskbar", alignment.id())
+}
+
+/// The Super-key choice is read by the session launcher before labwc starts,
+/// which is the only moment an XKB option can be applied.
+pub fn super_key() -> SuperKey {
+    read_pref("super_key")
+        .map(|text| SuperKey::from_text(&text))
+        .unwrap_or_default()
+}
+
+pub fn set_super_key(key: SuperKey) -> io::Result<()> {
+    write_pref("super_key", key.id())
 }
 
 /// Format a wall-clock time in the chosen style. Kept separate from the system
@@ -113,5 +223,22 @@ mod tests {
         assert_eq!(Clock::from_text("24"), Clock::H24);
         assert_eq!(Clock::from_text("nonsense"), Clock::H24);
         assert_eq!(Clock::default(), Clock::H24);
+    }
+
+    #[test]
+    fn the_taskbar_is_centred_unless_left_is_saved() {
+        assert_eq!(Taskbar::default(), Taskbar::Center);
+        assert_eq!(Taskbar::from_text("left\n"), Taskbar::Left);
+        assert_eq!(Taskbar::from_text("center"), Taskbar::Center);
+        // Anything unreadable keeps the Windows-like centred default.
+        assert_eq!(Taskbar::from_text("nonsense"), Taskbar::Center);
+    }
+
+    #[test]
+    fn the_windows_key_stays_the_super_key_by_default() {
+        assert_eq!(SuperKey::default(), SuperKey::Windows);
+        assert_eq!(SuperKey::from_text("ralt\n"), SuperKey::RightAlt);
+        assert_eq!(SuperKey::from_text("win"), SuperKey::Windows);
+        assert_eq!(SuperKey::from_text(""), SuperKey::Windows);
     }
 }

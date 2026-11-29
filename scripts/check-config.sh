@@ -467,8 +467,79 @@ else
     err "--no-floppy can skip a USB stick the firmware calls a floppy"
 fi
 
-echo "== no update daemon, packagekit or indexer is enabled"
-if grep -Rqs 'unattended-upgrades.service\|packagekit.service' "$DISTRO/config/hooks/normal/0200-no-background-work.hook.chroot"; then
+echo "== r18: security updates, taskbar, snapping, Super key, Desktop Preferences"
+# Automatic security updates: security archive only, no reboots, from Debian's
+# own daily timer. Feature upgrades must still wait for the user.
+origins=$(sed -n '/Origins-Pattern/,/};/p' "$INC/etc/apt/apt.conf.d/51-refurb-security" | grep -c 'origin=' || true)
+security=$(sed -n '/Origins-Pattern/,/};/p' "$INC/etc/apt/apt.conf.d/51-refurb-security" | grep 'origin=' | grep -vc 'label=Debian-Security' || true)
+if [ "$origins" -gt 0 ] && [ "$security" -eq 0 ] && \
+   grep -q 'Automatic-Reboot "false"' "$INC/etc/apt/apt.conf.d/51-refurb-security"; then
+    ok "unattended-upgrades is limited to the security archive, with no reboot"
+else
+    err "the unattended-upgrade policy could install feature upgrades or reboot"
+fi
+if grep -q 'Unattended-Upgrade "1"' "$INC/etc/apt/apt.conf.d/99-refurb" && \
+   grep -q 'systemctl enable apt-daily-upgrade.timer' "$DISTRO/config/hooks/normal/0200-no-background-work.hook.chroot" && \
+   ! grep -q '^    apt-daily-upgrade\.timer' "$DISTRO/config/hooks/normal/0200-no-background-work.hook.chroot"; then
+    ok "the daily timer is enabled, not masked, and installs security patches"
+else
+    err "security updates are still masked or unscheduled"
+fi
+if grep -q '\-\-security-auto-on' "$INC/usr/lib/refurb/refurb-update" && \
+   grep -q '99-refurb-security-auto' "$INC/usr/lib/refurb/refurb-update" && \
+   grep -q 'SecurityAutoToggle' "$ROOT/shell/refurb-shell/src/session/mod.rs"; then
+    ok "Settings → Updates can turn automatic security updates on and off"
+else
+    err "the security-update switch is not wired to the helper"
+fi
+if grep -q '^unattended-upgrades$' "$DISTRO/config/package-lists/refurb-base.list.chroot"; then
+    ok "unattended-upgrades is installed"
+else
+    err "unattended-upgrades is not in the package list"
+fi
+# Taskbar alignment: a saved preference with a centred default.
+if grep -q 'pub enum Taskbar' "$ROOT/shell/refurb-shell/src/prefs.rs" && \
+   grep -q 'TaskbarAlign' "$ROOT/shell/refurb-shell/src/ui/settings.rs" && \
+   grep -q 'taskbar_align' "$ROOT/shell/refurb-shell/src/ui/bar.rs"; then
+    ok "the taskbar group can be centred or left-aligned, and the choice is saved"
+else
+    err "taskbar alignment is not a saved setting the bar obeys"
+fi
+# Snapping: labwc's own range, widened from the default single pixel.
+if grep -q '<snapping>' "$INC/etc/xdg/labwc/rc.xml" && \
+   sed -n '/<snapping>/,/<\/snapping>/p' "$INC/etc/xdg/labwc/rc.xml" | \
+       grep -q '<range>2[0-9]</range>'; then
+    ok "edge snapping has a forgiving range and a quick preview"
+else
+    err "window snapping is still a one-pixel target"
+fi
+# Super key: XKB option declared in the rules, chosen by the session.
+if grep -q 'ralt_super' "$INC/usr/share/X11/xkb/symbols/refurb" && \
+   grep -q 'refurb:ralt_super' "$DISTRO/config/hooks/normal/0900-keyboard.hook.chroot" && \
+   grep -q 'XKB_DEFAULT_OPTIONS' "$INC/usr/bin/refurb-session" && \
+   grep -q 'pub enum SuperKey' "$ROOT/shell/refurb-shell/src/prefs.rs"; then
+    ok "Right Alt can be Super, applied as an XKB option at sign-in"
+else
+    err "the Super-key choice does not reach the keyboard map"
+fi
+# Desktop Preferences: hidden, and PCManFM itself untouched.
+if grep -q 'NoDisplay=true' "$INC/usr/local/share/applications/pcmanfm-desktop-pref.desktop" && \
+   grep -q '^pcmanfm$' "$DISTRO/config/package-lists/refurb-desktop.list.chroot"; then
+    ok "the inactive Desktop Preferences entry is hidden and PCManFM still ships"
+else
+    err "Desktop Preferences is either still listed or PCManFM was removed"
+fi
+
+# The service that must stay masked is the offline updater, not the security
+# timer: an outage here would silently stop security patches.
+echo "== no offline packagekit update daemon or indexer is enabled"
+# Only the units passed to mask() count. Round 18's stale-mask cleanup loop
+# mentions unattended-upgrades.service on purpose (it removes the /dev/null
+# link an older round wrote), and a plain grep cannot tell that from a mask.
+mask_list=$(awk '/^mask \\$/{on=1; next} on && /^[[:space:]]*$/{on=0} on' \
+    "$DISTRO/config/hooks/normal/0200-no-background-work.hook.chroot")
+if printf '%s\n' "$mask_list" | grep -q 'packagekit-offline-update.service' && \
+   ! printf '%s\n' "$mask_list" | grep -q 'unattended-upgrades\.service'; then
     ok "masked in 0200-no-background-work"
 else
     err "masking hook does not cover the update daemons"

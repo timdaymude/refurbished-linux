@@ -4,7 +4,7 @@
 
 A small, quick, browser-first operating system for computers that modern systems
 have left behind: dual-core, 2 GB of RAM, an old integrated GPU, a spinning disk.
-Version **0.3.0** (release r17.2, test image) — dark by default, with a bootable ISO that
+Version **0.3.0** (release r18, test image) — dark by default, with a bootable ISO that
 installs with the Calamares graphical installer and ships the Reawakening
 wallpapers.
 
@@ -41,6 +41,33 @@ icons, its own font, its own interaction model — running on top of the tiny
 ## Status: read this before trusting anything
 
 **Verified**
+
+- `reawakening-os-0.3.0-r18-amd64.iso` builds end to end and is
+  **1,293,287,424 bytes** with SHA256
+  (`7139cec308dc7a9f2294fed932cc55bf11917573efcb102e019423bb41954bd0`). r18 is
+  five changes asked for after living with r17.2. Debian **security patches now
+  install on their own** from Debian's daily timer — security archive only, no
+  feature upgrades, no dependency pruning and never a reboot; Settings → Updates
+  has an on/off button that writes `99-refurb-security-auto`, shows a quiet
+  "restart recommended" line when Debian asks for one, and still holds the
+  manual updater for everything else. The **taskbar is centred by default**
+  with Settings → Appearance offering Left, applied immediately and remembered;
+  **edge snapping** uses labwc's own 24 px range and a 100 ms preview instead of
+  a one-pixel target; **Right Alt can be the Super key** (Settings → Keyboard)
+  as an XKB option applied at sign-in, with Left Alt untouched and an AltGr
+  warning; and the inactive **Desktop Preferences** entry is hidden while
+  PCManFM keeps working. The build also refuses to ship a stale `refurb-shell`
+  `.deb`. Verified from the shipped image: the squashfs inside the ISO carries
+  the new welcome text, the security policy and a shell binary with the new
+  Settings strings; UEFI USB boot reaches the live desktop with the centred bar
+  and the one-time security notice; UEFI optical and BIOS boots reach the login
+  prompt; the Updates, Appearance and Keyboard pages were pressed on screen
+  (the toggle switched to Off and logged it, Left moved the bar, Right Alt showed
+  the warning); `cargo test` 60 passed; `scripts/check-config.sh` all passed,
+  with a new r18 group. Not yet verified: the daily timer never ran (no network
+  in the guest), snapping and the Super-key remap were not driven, no clean
+  install was done, and Craig's Chromebook and a second physical monitor remain
+  untested — see `docs/round-18.md`.
 
 - `reawakening-os-0.3.0-r17.2-amd64.iso` builds end to end and is
   **1,272,578,048 bytes** with SHA256

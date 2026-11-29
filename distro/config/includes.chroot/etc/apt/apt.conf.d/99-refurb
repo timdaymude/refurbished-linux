@@ -4,13 +4,24 @@
 APT::Install-Recommends "false";
 APT::Install-Suggests "false";
 
-// Refresh the package lists once a day in a short-lived process. Nothing is
-// downloaded and nothing is installed automatically: the user decides.
+// Refresh the package lists once a day in a short-lived process, and let
+// unattended-upgrades install Debian *security* patches from that same daily
+// run. 51-refurb-security limits it to the security archive and forbids
+// reboots; feature upgrades are never installed automatically.
+//
+// Settings → Updates can switch this off: refurb-update writes
+// /etc/apt/apt.conf.d/99-refurb-security-auto, which is read after this file
+// and therefore wins.
 APT::Periodic::Enable "1";
 APT::Periodic::Update-Package-Lists "1";
-APT::Periodic::Unattended-Upgrade "0";
+APT::Periodic::Unattended-Upgrade "1";
 APT::Periodic::Download-Upgradeable-Packages "0";
 APT::Periodic::AutocleanInterval "0";
+APT::Periodic::Verbose "0";
+
+// Wait for another package operation instead of failing: a security install
+// that lands while the user is in the App Store queues behind it.
+DPkg::Lock::Timeout "600";
 
 // No translation indexes for a language the user may not use.
 Acquire::Languages "none";

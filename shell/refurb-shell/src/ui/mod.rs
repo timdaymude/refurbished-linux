@@ -51,17 +51,19 @@ pub enum Section {
     Remote,
     Display,
     Appearance,
+    Keyboard,
     Sound,
     Power,
     About,
 }
 
 impl Section {
-    pub const ALL: [Section; 7] = [
+    pub const ALL: [Section; 8] = [
         Section::Updates,
         Section::Remote,
         Section::Display,
         Section::Appearance,
+        Section::Keyboard,
         Section::Sound,
         Section::Power,
         Section::About,
@@ -73,6 +75,7 @@ impl Section {
             Section::Remote => "Remote",
             Section::Display => "Display",
             Section::Appearance => "Appearance",
+            Section::Keyboard => "Keyboard",
             Section::Sound => "Sound",
             Section::Power => "Power",
             Section::About => "About",
@@ -85,6 +88,7 @@ impl Section {
             Section::Remote => icons::Glyph::Globe,
             Section::Display => icons::Glyph::Display,
             Section::Appearance => icons::Glyph::Moon,
+            Section::Keyboard => icons::Glyph::Apps,
             Section::Sound => icons::Glyph::Volume,
             Section::Power => icons::Glyph::Power,
             Section::About => icons::Glyph::Shield,
@@ -216,6 +220,12 @@ pub enum Action {
     WallpaperBrowse,
     /// Switch the bar clock between 24-hour and 12-hour.
     ClockFormat(prefs::Clock),
+    /// Centre the taskbar's applications, or line them up on the left.
+    TaskbarAlign(prefs::Taskbar),
+    /// Choose which key acts as Super (takes effect at the next sign-in).
+    SuperKey(prefs::SuperKey),
+    /// Turn automatic Debian security updates on or off.
+    SecurityAutoToggle,
     /// Select one display's row in Settings → Display.
     DisplaySelect(usize),
     /// Switch one display on or off (staged, then applied).
@@ -261,6 +271,10 @@ pub struct Status {
     pub updates_security: u32,
     /// Packages APT will not upgrade without a new package (held back).
     pub updates_kept: u32,
+    /// Whether Debian security updates install on their own (unattended-upgrades).
+    pub security_auto: bool,
+    /// A package update left a marker asking for a restart to finish.
+    pub reboot_required: bool,
     pub hostname: String,
     pub mem_total_mb: u64,
     pub mem_available_mb: u64,
@@ -399,6 +413,10 @@ pub struct State {
     pub display: DisplayUi,
     pub clock: String,
     pub clock_format: prefs::Clock,
+    /// Centre or left-align the launcher, pins and running windows.
+    pub taskbar_align: prefs::Taskbar,
+    /// Which key is Super; applied by the session at the next sign-in.
+    pub super_key: prefs::SuperKey,
     pub weekday: String,
     pub today: String,
     pub hover: Option<(f32, f32)>,
@@ -444,6 +462,8 @@ impl Default for State {
             display: DisplayUi::default(),
             clock: "--:--".into(),
             clock_format: prefs::Clock::default(),
+            taskbar_align: prefs::Taskbar::default(),
+            super_key: prefs::SuperKey::default(),
             weekday: String::new(),
             today: String::new(),
             hover: None,
@@ -480,6 +500,8 @@ pub fn read_status() -> Status {
     status.updates = total;
     status.updates_security = security;
     status.updates_kept = kept;
+    status.security_auto = system::security_auto();
+    status.reboot_required = system::reboot_required();
     status.hostname = system::hostname();
     if let Some(m) = system::memory() {
         status.mem_total_mb = m.total_mb;
@@ -503,6 +525,8 @@ impl App {
         app.st.wallpaper = wallpaper::restore();
         app.st.wallpapers = wallpaper::catalog();
         app.st.clock_format = prefs::clock();
+        app.st.taskbar_align = prefs::taskbar();
+        app.st.super_key = prefs::super_key();
         app.st.display = DisplayUi::load();
         app.tick();
         app.reload_apps();

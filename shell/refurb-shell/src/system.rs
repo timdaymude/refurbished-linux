@@ -1158,6 +1158,51 @@ pub fn count_upgrades() -> Result<UpdateScan, String> {
     Ok(scan)
 }
 
+/// Whether Debian security patches install on their own.
+///
+/// `refurb-update --security-auto-on/off` writes
+/// `/etc/apt/apt.conf.d/99-refurb-security-auto`, which is the last word on
+/// `APT::Periodic::Unattended-Upgrade`. When the file does not exist the image
+/// default applies (on), so a system upgraded from r17.2 reads the same policy
+/// as a fresh install.
+pub fn security_auto() -> bool {
+    match read_trim("/etc/apt/apt.conf.d/99-refurb-security-auto") {
+        Some(text) => !text.contains("Unattended-Upgrade \"0\""),
+        None => true,
+    }
+}
+
+/// Ask the privileged helper to change the policy. The helper validates its
+/// own arguments; sudo's rule allows exactly `/usr/lib/refurb/refurb-update`
+/// and nothing else without a password.
+pub fn set_security_auto(on: bool) -> Result<(), String> {
+    let arg = if on {
+        "--security-auto-on"
+    } else {
+        "--security-auto-off"
+    };
+    let out = Command::new("sudo")
+        .args(["-n", "/usr/lib/refurb/refurb-update", arg])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("Could not run the update helper: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Err(if text.is_empty() {
+        "The update helper refused the change.".to_string()
+    } else {
+        text
+    })
+}
+
+/// Debian writes this marker when an installed update needs a reboot to finish.
+/// It is only ever shown, never acted on: nothing restarts the machine.
+pub fn reboot_required() -> bool {
+    std::path::Path::new("/var/run/reboot-required").exists()
+}
+
 pub fn run_update_check() -> Result<UpdateScan, String> {
     let upd = run("sudo", &["-n", "/usr/lib/refurb/refurb-update", "--refresh"]).or_else(|| {
         // Without polkit we can still refresh the lists if they are writable.

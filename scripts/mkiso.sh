@@ -164,8 +164,16 @@ EOF
 # -------------------------------------------------------------- configure ---
 stage_configure() {
     say "shipping the shell, its configuration and the hooks"
-    [ -f "$DISTRO/config/packages.chroot/refurb-shell_${VERSION}_amd64.deb" ] || \
+    # Rebuild when the shell source is newer than the package: an existing .deb
+    # made `configure` ship the previous round's binary in an image whose
+    # session scripts were new, which looks exactly like a UI change that did
+    # not work.
+    shell_deb="$DISTRO/config/packages.chroot/refurb-shell_${VERSION}_amd64.deb"
+    if [ ! -f "$shell_deb" ] || \
+       [ -n "$(find "$ROOT/shell/refurb-shell/src" "$ROOT/shell/refurb-shell/Cargo.toml" \
+                 -newer "$shell_deb" -print -quit 2>/dev/null)" ]; then
         "$ROOT/scripts/build-shell.sh"
+    fi
 
     # The package stage removed the resolver with the rest of the live-only
     # files, but the store hook refreshes the AppStream catalogue from the

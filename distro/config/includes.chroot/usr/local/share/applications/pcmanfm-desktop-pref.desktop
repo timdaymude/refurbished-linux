@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Desktop Preferences
+Comment=Inactive: Reawakening manages the desktop itself
+Exec=pcmanfm --desktop-pref
+Icon=preferences-system
+Terminal=false
+# PCManFM's own desktop-preference dialog expects PCManFM to be running the
+# desktop (`pcmanfm --desktop`), which Reawakening does not do: the Rust shell
+# draws the wallpaper, icons and right-click menu. Opening it therefore only
+# ever said "Desktop manager is not active".
+#
+# This file lives in /usr/local/share, which comes before /usr/share in
+# XDG_DATA_DIRS, so it replaces the packaged entry of the same name for the
+# launcher and every other menu. PCManFM itself is untouched: the file manager,
+# desktop folders, "Set as Desktop Wallpaper" and the settings panel all keep
+# working.
+NoDisplay=true

@@ -2,29 +2,13 @@
 
 use crate::apps;
 use crate::text::{MEDIUM, REGULAR, SEMIBOLD};
-use crate::{icons, render, theme};
+use crate::{icons, prefs, render, theme};
 
 use super::widgets::{self, Ctx};
 use super::Action;
 
 pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
     render::fill(cx.pm, render::rect(0.0, h - 1.0, w, 1.0), theme::line());
-
-    // ---- brand ------------------------------------------------------------
-    let chip = render::rect(9.0, (h - 21.0) / 2.0, 21.0, 21.0);
-    render::round(cx.pm, chip, 6.5, theme::accent());
-    cx.glyph(
-        icons::Glyph::Brand,
-        render::rect(chip.x() + 3.0, chip.y() + 3.0, 15.0, 15.0),
-        theme::card(),
-        2.2,
-    );
-    // The brand mark is the one application launcher. A second "Applications"
-    // button sat next to it and opened the same menu, which read as two
-    // launchers that did not obviously do the same thing.
-    cx.hit(render::rect(4.0, 0.0, chip.width() + 12.0, h), Action::LauncherOpen);
-
-    let mut left = chip.right() + 12.0;
 
     // ---- status cluster (laid out from the right) ------------------------
     let mut right = w - 6.0;
@@ -68,7 +52,7 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
         let shown = cx.ellip(&label, theme::T_BAR, MEDIUM, 190.0);
         let tw = cx.measure(&shown, theme::T_BAR, MEDIUM);
         let pill_w = tw + 30.0;
-        if right - pill_w > left {
+        if right - pill_w > 64.0 {
             let pill = render::rect(right - pill_w, 5.0, pill_w, h - 10.0);
             render::round(
                 cx.pm,
@@ -164,7 +148,13 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
     }
 
     // ---- taskbar ---------------------------------------------------------
-    let space = right - left - 6.0;
+    // The launcher, the pinned applications and the running windows are one
+    // group. Settings → Appearance says whether that group sits in the middle
+    // of the screen (the default, as on Windows 11) or starts at the left
+    // edge like older Windows. The status cluster above always stays right.
+    let group_left = 4.0;
+    let mut left = group_left;
+    let space = right - group_left - 6.0;
     if space > 60.0 {
         // Pinned applications come first, so a window can never push them off
         // the edge of the bar. They are drawn whether or not they are running;
@@ -188,6 +178,52 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
                 (index, running)
             })
             .collect();
+        let windows: Vec<usize> = cx
+            .st
+            .toplevels
+            .iter()
+            .enumerate()
+            .filter(|(_, toplevel)| {
+                !cx.st.taskbar.iter().any(|&index| {
+                    cx.st
+                        .apps
+                        .get(index)
+                        .map(|app| apps::matches_toplevel(app, &toplevel.app_id))
+                        .unwrap_or(false)
+                })
+            })
+            .map(|(index, _)| index)
+            .collect();
+        let chip_w = 150.0f32.min(space / windows.len().max(1) as f32 - 4.0);
+
+        // Measure the whole group before drawing any of it: centring needs the
+        // total width, and measuring is what decides whether the window chips
+        // fit at all.
+        let launcher_w = 21.0 + 12.0;
+        let chips = if chip_w >= 44.0 { windows.len() } else { 0 };
+        let total = launcher_w
+            + pinned.len() as f32 * 38.0
+            + chips as f32 * (chip_w + 4.0);
+        let offset = match cx.st.taskbar_align {
+            prefs::Taskbar::Center => ((space - total) / 2.0).max(0.0),
+            prefs::Taskbar::Left => 0.0,
+        };
+        left = group_left + offset;
+
+        // The brand mark is the one application launcher. A second
+        // "Applications" button sat next to it and opened the same menu, which
+        // read as two launchers that did not obviously do the same thing.
+        let chip = render::rect(left + 5.0, (h - 21.0) / 2.0, 21.0, 21.0);
+        render::round(cx.pm, chip, 6.5, theme::accent());
+        cx.glyph(
+            icons::Glyph::Brand,
+            render::rect(chip.x() + 3.0, chip.y() + 3.0, 15.0, 15.0),
+            theme::card(),
+            2.2,
+        );
+        cx.hit(render::rect(left, 0.0, chip.width() + 12.0, h), Action::LauncherOpen);
+        left = chip.right() + 12.0;
+
         for (index, running) in pinned {
             let r = render::rect(left, 4.0, 34.0, h - 8.0);
             if r.right() > right {
@@ -216,23 +252,6 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
         // Window chips for everything that is not one of those pinned
         // applications. A second Brave window focuses the same single icon
         // instead of adding a duplicate, which is what was asked for.
-        let windows: Vec<usize> = cx
-            .st
-            .toplevels
-            .iter()
-            .enumerate()
-            .filter(|(_, toplevel)| {
-                !cx.st.taskbar.iter().any(|&index| {
-                    cx.st
-                        .apps
-                        .get(index)
-                        .map(|app| apps::matches_toplevel(app, &toplevel.app_id))
-                        .unwrap_or(false)
-                })
-            })
-            .map(|(index, _)| index)
-            .collect();
-        let chip_w = 150.0f32.min(space / windows.len().max(1) as f32 - 4.0);
         for &i in &windows {
             if chip_w < 44.0 {
                 break;

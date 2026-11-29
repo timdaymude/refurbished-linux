@@ -5,9 +5,37 @@ set -eu
 export DEBIAN_FRONTEND=noninteractive
 export LC_ALL=C
 
+security_auto() {
+    # apt reads apt.conf.d in file-name order, so this file is the last word on
+    # APT::Periodic::Unattended-Upgrade from 99-refurb. The policy that limits
+    # unattended-upgrades to the security archive lives in 51-refurb-security
+    # and stays in place either way.
+    state=1
+    [ "$1" = "--security-auto-off" ] && state=0
+    conf=/etc/apt/apt.conf.d/99-refurb-security-auto
+    tmp=$(mktemp)
+    cat >"$tmp" <<EOF
+// Written by Settings → Updates (refurb-update --security-auto-on/off).
+// 1 = Debian security patches install from the daily apt-daily timer.
+// 0 = they wait for the user, like every other update.
+APT::Periodic::Unattended-Upgrade "$state";
+EOF
+    install -m 0644 "$tmp" "$conf"
+    rm -f "$tmp"
+    if [ "$state" = 1 ]; then
+        echo "Automatic security updates are on."
+    else
+        echo "Automatic security updates are off."
+    fi
+}
+
 case "${1:-}" in
     --refresh) exec apt-get --quiet update ;;
     --install) exec apt-get -y -o Dpkg::Options::=--force-confdef \
                     -o Dpkg::Options::=--force-confold --quiet upgrade ;;
-    *) echo "usage: refurb-update --refresh|--install" >&2; exit 2 ;;
+    --security-auto-on|--security-auto-off)
+        security_auto "$1"
+        ;;
+    *) echo "usage: refurb-update --refresh|--install|--security-auto-on|--security-auto-off" >&2
+       exit 2 ;;
 esac

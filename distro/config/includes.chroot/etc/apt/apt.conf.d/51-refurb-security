@@ -1,0 +1,26 @@
+// Reawakening OS: what unattended-upgrades is allowed to install.
+//
+// Only Debian's security archive. A feature upgrade (a new browser, a new
+// desktop component) still waits for the user in Settings → Updates, because
+// an unattended feature upgrade is exactly the surprise this project exists to
+// avoid. Debian's own 50unattended-upgrades already lists the security origin;
+// repeating it here keeps the policy explicit and survives that file changing.
+Unattended-Upgrade::Origins-Pattern {
+        "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+        "origin=Debian,codename=${distro_codename},label=Debian-Security";
+};
+
+// Never restart the machine, with or without people logged in. A security
+// patch that needs a reboot leaves /var/run/reboot-required behind, and
+// Settings → Updates says so quietly. The decision stays with the owner.
+Unattended-Upgrade::Automatic-Reboot "false";
+Unattended-Upgrade::Automatic-Reboot-WithUsers "false";
+Unattended-Upgrade::Automatic-Reboot-Time "00:00";
+
+// No dependency pruning and no install-on-shutdown: on a 2 GB machine both are
+// surprises. The patches themselves are the only thing added.
+Unattended-Upgrade::Remove-Unused-Dependencies "false";
+Unattended-Upgrade::Remove-New-Unused-Dependencies "false";
+Unattended-Upgrade::Install-OnShutdown "false";
+Unattended-Upgrade::MinimalSteps "true";
+Unattended-Upgrade::SyslogEnable "false";

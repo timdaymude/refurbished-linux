@@ -3,6 +3,36 @@
 This is the list you should read before believing a claim about Reawakening
 OS. It is ordered by how much it could hurt.
 
+## Round 18.1: the fixes that still need the laptop
+
+- **Bluetooth reconnection is configuration-verified only.** The BlueZ policy
+  (`JustWorksRepairing=always`, auto-enable, seven retries) and the sequential
+  pair/trust/connect code were checked, but no adapter or earbuds were available
+  here. The case in point — earbuds returned to their case, then taken out — is
+  the one to repeat on Craig.
+- **The Jellyfin-in-Brave audio delay has an identified cause and a fix, not a
+  listening test.** WirePlumber 0.5 ignores `node.suspend-on-idle`; the built-in
+  outputs now set `session.suspend-timeout-seconds = 0`. Jellyfin Media Player
+  is deliberately still installed until the browser path is confirmed.
+- **No security patch was actually installed.** The timer and the policy are
+  verified, and `apt-daily-upgrade.service` was run on the live image: it loaded
+  the security-only origins, completed `status=0/SUCCESS` with no interaction,
+  and logged "No packages found that can be upgraded unattended". Nothing here
+  proves a patch installs on a day Debian publishes one.
+- **PCManFM 1.4 has no custom context-menu actions.** The archive entries are
+  PCManFM's own (Compress…, Extract Here, Extract To…), routed through
+  `libfm`'s archiver list to the tested helper. Labels are therefore libfm's,
+  and "Compress to ZIP" appears as "Compress…" — one click, ZIP output.
+- **Text Editor is slow to start the first time on 2 GB.** New Text Document,
+  the inline rename and opening the file in Text Editor were driven on the live
+  image, but the editor took several seconds to draw its window after the
+  double-click; it looked like a dead click. This needs watching on Craig.
+- **Open Archive** is set as the archive default and Xarchiver opens a ZIP
+  correctly when launched directly; the double-click after that default was
+  written was not re-checked.
+- **Multi-monitor** is r18's, untouched; the taskbar is per-monitor in code, but
+  no second display was attached in this round.
+
 ## Built and booted, but not finished
 
 - **The ISO exists and boots** (`refurbished-linux-0.2.0-amd64.iso`, 773 MiB,

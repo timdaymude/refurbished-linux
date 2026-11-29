@@ -144,19 +144,34 @@ for account in refurb user; do
     done
 done
 
-# PCManFM reads custom actions from the user's own data directory, which the
-# account created above already has. /etc/skel only helps accounts made later:
-# measured in r17, the action was in /usr/share/file-manager/actions and listed
-# by the file manager, but the right-click menu on a picture did not show it,
-# because the live account's home predates the file. Copy it into every home
-# that exists at build time, keeping the home's own owner.
-action=/usr/share/file-manager/actions/set-wallpaper.desktop
-if [ -f "$action" ]; then
-    for home in /root /home/*; do
-        [ -d "$home" ] || continue
-        install -D -m 0644 "$action" \
+# Notifications: mako 1.10 has no system-wide configuration path, only
+# $HOME/.config/mako/config. /etc/xdg/mako/config is the template; without this
+# copy mako keeps its own defaults, where a client that asks for "never expire"
+# gets exactly that (the Bluetooth notification stayed on screen until clicked).
+#
+# The one file-manager action still shipped is the wallpaper setter. PCManFM
+# 1.4's archive entries are its own, wired through /usr/share/libfm/archivers.list
+# by 0955, so they need no per-user file.
+for home in /root /home/* /etc/skel; do
+    [ -d "$home" ] || continue
+    install -D -m 0644 /etc/xdg/mako/config "$home/.config/mako/config"
+    chown -R "$(stat -c %u:%g "$home")" "$home/.config/mako" 2>/dev/null || true
+    if [ -f /usr/share/file-manager/actions/set-wallpaper.desktop ]; then
+        install -D -m 0644 /usr/share/file-manager/actions/set-wallpaper.desktop \
             "$home/.local/share/file-manager/actions/set-wallpaper.desktop"
         chown -R "$(stat -c %u:%g "$home")" "$home/.local/share/file-manager" 2>/dev/null || true
-    done
-fi
+    fi
+done
+
+# New Text Document in the file manager's "Create New" menu: PCManFM builds
+# that submenu from ~/Templates. An empty template is enough; the name is the
+# menu entry and the copy on disk can be renamed immediately.
+for home in /root /home/* /etc/skel; do
+    [ -d "$home" ] || continue
+    install -d -m 0755 "$home/Templates"
+    if [ ! -e "$home/Templates/New Text Document.txt" ]; then
+        : > "$home/Templates/New Text Document.txt"
+    fi
+    chown -R "$(stat -c %u:%g "$home")" "$home/Templates" 2>/dev/null || true
+done
 

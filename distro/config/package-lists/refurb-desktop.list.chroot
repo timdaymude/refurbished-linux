@@ -34,6 +34,18 @@ foot
 pcmanfm
 gvfs
 xdg-utils
+# Archives, without a second desktop: Xarchiver is the viewer, and bsdtar
+# (libarchive-tools) does the extraction and the ZIP creation behind the
+# file manager's right-click entries. zip/unzip are what Xarchiver's own window
+# uses; the context menu itself never needs them. No service runs.
+xarchiver
+libarchive-tools
+zip
+unzip
+# Text Editor: Mousepad, ~2 MB, plain text and configuration files with search
+# and save. 0960 renames its menu entry to "Text Editor" and makes it the
+# handler for text/plain.
+mousepad
 swaylock
 wlr-randr
 grim

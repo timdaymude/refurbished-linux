@@ -575,6 +575,29 @@ pub fn new_folder() -> Result<String, String> {
     Err("Could not find a free name for a new folder.".into())
 }
 
+/// Create an empty text file on the desktop, named the way Windows names one.
+/// The name never overwrites an existing file: the next free `(2)`, `(3)` is
+/// used instead. The caller starts the rename, so the name can be typed over
+/// immediately.
+pub fn new_text_file() -> Result<String, String> {
+    ensure_dir();
+    let dir = dir();
+    for n in 1..200 {
+        let name = if n == 1 {
+            "New Text Document.txt".to_string()
+        } else {
+            format!("New Text Document ({n}).txt")
+        };
+        let path = dir.join(&name);
+        if path.exists() {
+            continue;
+        }
+        std::fs::write(&path, "").map_err(|e| format!("Could not create the file: {e}"))?;
+        return Ok(name);
+    }
+    Err("Could not find a free name for a new text document.".into())
+}
+
 /// Put a copy of an installed application's desktop file on the desktop. The
 /// copy is the user's own file, mode 0755, which is exactly what
 /// `trusted_shortcut` asks for: the trust comes from the system directory the

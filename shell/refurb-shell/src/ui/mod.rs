@@ -164,6 +164,9 @@ pub enum Action {
     DeskRename,
     DeskDelete,
     DeskNewFolder,
+    /// Create an empty "New Text Document.txt" on the desktop and start its
+    /// rename, as the Windows desktop does.
+    DeskNewText,
     DeskRefresh,
     DeskRenameChar(char),
     DeskRenameBackspace,

@@ -1,0 +1,81 @@
+#!/bin/sh
+# Bluetooth: keep a pairing working when the device goes away and comes back.
+#
+# Reproduced on Craig: earbuds paired and played, were put in their case, and
+# afterwards neither automatic nor manual reconnection worked until the pairing
+# was deleted and made again. Two BlueZ defaults cause exactly that:
+#
+#   * JustWorksRepairing = never. When the earbuds (or the phone they were last
+#     used with) invalidate the stored link key, BlueZ refuses the new pairing
+#     request from a device it already knows, so the old broken keys stay.
+#   * Reconnection is a policy, and the reconnect attempts/intervals used after
+#     a link loss have to be configured explicitly. A device that is not trusted
+#     is not auto-connected at all, which is why the shell now trusts a device
+#     when it pairs it.
+#
+# This only makes BlueZ *able* to reconnect. It never deletes a pairing, and it
+# does not force a re-pair on a working device.
+set -e
+
+conf=/etc/bluetooth/main.conf
+if [ ! -f "$conf" ]; then
+    echo "0950-bluetooth: $conf is missing; nothing to configure" >&2
+    exit 0
+fi
+
+# BlueZ's configuration parser does not support drop-in files, so the shipped
+# main.conf is edited in place. Both sections exist in Debian's file; create one
+# only if a future package stops shipping it, and never twice.
+grep -qx '\[General\]' "$conf" || printf '\n[General]\n' >>"$conf"
+grep -qx '\[Policy\]' "$conf" || printf '\n[Policy]\n' >>"$conf"
+
+# Replace an active or commented-out KEY in SECTION, or add it to that section.
+set_key() {
+    section=$1
+    key=$2
+    value=$3
+    tmp=$(mktemp)
+    awk -v section="$section" -v key="$key" -v value="$value" '
+        /^\[/ {
+            if (in_section && !done) {
+                print key " = " value
+                done = 1
+            }
+            in_section = ($0 == "[" section "]")
+        }
+        in_section && !done && $0 ~ "^[#[:space:]]*" key "[[:space:]]*=" {
+            print key " = " value
+            done = 1
+            next
+        }
+        { print }
+        END {
+            if (in_section && !done) {
+                print key " = " value
+            }
+        }
+    ' "$conf" >"$tmp"
+    cat "$tmp" >"$conf"
+    rm -f "$tmp"
+}
+
+# A device the peer asks to re-pair is accepted instead of being refused with
+# its now-stale keys. This is the setting that makes "remove and pair again" no
+# longer the only way back.
+set_key General JustWorksRepairing always
+
+# Controllers are powered when found, including one that appears late (a USB
+# dongle, or a radio that was rfkill-blocked at boot).
+set_key Policy AutoEnable true
+
+# After a link loss, try seven times over about two minutes. The default in the
+# shipped file is already 7, but making it explicit means an upstream default
+# change cannot quietly disable reconnection on this image.
+set_key Policy ReconnectAttempts 7
+set_key Policy ReconnectIntervals 1,2,4,8,16,32,64
+
+# The service must be enabled: it is socket/D-Bus activated on Debian, but a
+# machine upgraded from an older round may have it disabled.
+systemctl enable bluetooth.service >/dev/null 2>&1 || true
+
+echo "0950-bluetooth: trust, re-pairing and reconnect policy configured"

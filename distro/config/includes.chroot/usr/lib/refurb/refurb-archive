@@ -1,0 +1,244 @@
+#!/bin/sh
+# Archive handling behind the file manager's own right-click entries.
+#
+# PCManFM 1.4 dropped the old DES-EMA custom actions, so four hand-written
+# .desktop menu entries never appeared no matter where they were installed. What
+# 1.4 does have is libfm's built-in archiver menu: "Compress...", "Extract Here"
+# and "Extract To...". libfm reads the commands for those entries from
+# /usr/share/libfm/archivers.list, and the build points them here (the
+# refurb-archive entry at the top of that file). So the menu stays PCManFM's,
+# with no patched file manager and no background service.
+#
+#   Compress...    -> refurb-archive compress %F        (a ZIP beside each item)
+#   Extract Here   -> refurb-archive extract-here %F
+#   Extract To...  -> refurb-archive extract-into %d %F
+#
+# Extraction goes through libarchive's bsdtar, which reads ZIP, TAR,
+# TAR.GZ/BZ2/XZ, 7z and the other formats the image can realistically meet, and
+# writes ZIP for compression.
+#
+# Two safety rules matter more than the convenience:
+#
+#   * Nothing is extracted straight into place. Every archive is unpacked into a
+#     private temporary directory first, so a truncated or hostile archive
+#     cannot leave half a tree behind, and bsdtar itself rejects absolute paths
+#     and ".." components.
+#   * An existing file is never overwritten by an extraction or a compression.
+#     The incoming item gets " (2)", " (3)" and so on, which is what a person
+#     expects from a file manager and cannot lose data.
+set -eu
+export LC_ALL=C
+
+announce() {
+    command -v notify-send >/dev/null 2>&1 &&
+        notify-send -a "Archives" "$1" "$2" >/dev/null 2>&1 || true
+}
+
+fail() {
+    announce "Could not handle the archive" "$1"
+    echo "refurb-archive: $1" >&2
+    exit 1
+}
+
+usage() {
+    fail "usage: refurb-archive extract-here|extract-to|open|compress PATH... | extract-into DIR ARCHIVE..."
+}
+
+# The stem shown in a folder name: "holiday.tar.gz" becomes "holiday", not
+# "holiday.tar". A dotfile keeps its leading dot.
+stem_of() {
+    name=$1
+    case "$name" in
+        *.tar.gz) printf '%s\n' "${name%.tar.gz}"; return 0 ;;
+        *.tar.bz2) printf '%s\n' "${name%.tar.bz2}"; return 0 ;;
+        *.tar.xz) printf '%s\n' "${name%.tar.xz}"; return 0 ;;
+        *.tar.zst) printf '%s\n' "${name%.tar.zst}"; return 0 ;;
+        *.tgz) printf '%s\n' "${name%.tgz}"; return 0 ;;
+        *.tbz2) printf '%s\n' "${name%.tbz2}"; return 0 ;;
+        *.txz) printf '%s\n' "${name%.txz}"; return 0 ;;
+        .*)
+            rest=${name#.}
+            case "$rest" in
+                *.*) printf '%s\n' "${name%.*}" ;;
+                *) printf '%s\n' "$name" ;;
+            esac
+            return 0
+            ;;
+        *.*) printf '%s\n' "${name%.*}" ;;
+        *) printf '%s\n' "$name" ;;
+    esac
+}
+
+# The extension to keep when a name has to be made unique.
+ext_of() {
+    name=$1
+    case "$name" in
+        *.tar.gz) printf '%s\n' ".tar.gz"; return 0 ;;
+        *.tar.bz2) printf '%s\n' ".tar.bz2"; return 0 ;;
+        *.tar.xz) printf '%s\n' ".tar.xz"; return 0 ;;
+        *.tar.zst) printf '%s\n' ".tar.zst"; return 0 ;;
+        .*)
+            rest=${name#.}
+            case "$rest" in
+                *.*) printf '%s\n' ".${name##*.}" ;;
+                *) printf '\n' ;;
+            esac
+            return 0
+            ;;
+        *.*) printf '%s\n' ".${name##*.}" ;;
+        *) printf '\n' ;;
+    esac
+}
+
+# $1 directory, $2 wanted name. Prints a path that does not exist yet.
+unique_path() {
+    dest=$1
+    name=$2
+    if [ ! -e "$dest/$name" ] && [ ! -L "$dest/$name" ]; then
+        printf '%s\n' "$dest/$name"
+        return 0
+    fi
+    stem=$(stem_of "$name")
+    ext=$(ext_of "$name")
+    n=2
+    while [ "$n" -lt 500 ]; do
+        candidate="$dest/$stem ($n)$ext"
+        if [ ! -e "$candidate" ] && [ ! -L "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+        n=$((n + 1))
+    done
+    printf '%s\n' "$dest/$stem-$(date +%s)$ext"
+}
+
+# Unpack into a private directory and print its path. A failure removes it.
+extract_temp() {
+    archive=$1
+    temp=$(mktemp -d "${TMPDIR:-/tmp}/refurb-archive.XXXXXX") || return 1
+    if bsdtar -xf "$archive" -C "$temp" >/dev/null 2>&1; then
+        printf '%s\n' "$temp"
+        return 0
+    fi
+    rm -rf "$temp"
+    return 1
+}
+
+# Move every top-level entry out of $1 into $2, renaming on collision.
+move_contents() {
+    from=$1
+    to=$2
+    for entry in "$from"/* "$from"/.[!.]* "$from"/..?*; do
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        target=$(unique_path "$to" "$(basename -- "$entry")")
+        mv -- "$entry" "$target" || fail "Could not move $(basename -- "$entry")"
+    done
+}
+
+extract_here() {
+    file=$1
+    dir=$(dirname -- "$file")
+    base=$(basename -- "$file")
+    temp=$(extract_temp "$file") || fail "$base is not an archive this system can read"
+    move_contents "$temp" "$dir"
+    rmdir "$temp" 2>/dev/null || rm -rf "$temp"
+    announce "Archive extracted" "$base → $dir"
+}
+
+extract_into() {
+    file=$1
+    dest=$2
+    base=$(basename -- "$file")
+    temp=$(extract_temp "$file") || fail "$base is not an archive this system can read"
+    move_contents "$temp" "$dest"
+    rmdir "$temp" 2>/dev/null || rm -rf "$temp"
+    announce "Archive extracted" "$base → $dest"
+}
+
+extract_to_folder() {
+    file=$1
+    dir=$(dirname -- "$file")
+    base=$(basename -- "$file")
+    stem=$(stem_of "$base")
+    folder=$(unique_path "$dir" "$stem")
+    mkdir -p -- "$folder" || fail "Could not create $folder"
+    temp=$(extract_temp "$file") || {
+        rmdir "$folder" 2>/dev/null || true
+        fail "$base is not an archive this system can read"
+    }
+    move_contents "$temp" "$folder"
+    rmdir "$temp" 2>/dev/null || rm -rf "$temp"
+    announce "Archive extracted" "$base → $folder"
+}
+
+compress_one() {
+    file=$1
+    dir=$(dirname -- "$file")
+    base=$(basename -- "$file")
+    case "$base" in
+        *.zip) fail "That is already a ZIP file." ;;
+    esac
+    stem=$(stem_of "$base")
+    target=$(unique_path "$dir" "$stem.zip")
+    if ! bsdtar -a -cf "$target" -C "$dir" "$base" >/dev/null 2>&1; then
+        rm -f -- "$target"
+        fail "Could not create $(basename -- "$target")"
+    fi
+    announce "ZIP created" "$(basename -- "$target")"
+}
+
+open_one() {
+    if command -v xarchiver >/dev/null 2>&1; then
+        exec xarchiver "$1"
+    fi
+    fail "xarchiver is not installed"
+}
+
+[ "$#" -ge 1 ] || usage
+action=$1
+shift
+
+command -v bsdtar >/dev/null 2>&1 || fail "bsdtar is not installed (libarchive-tools)"
+
+case "$action" in
+    extract-into)
+        # libfm's "Extract To..." passes the folder chosen by the user first,
+        # then the selected archives.
+        [ "$#" -ge 2 ] || usage
+        dest=$1
+        shift
+        [ -d "$dest" ] || fail "$dest is not a folder"
+        for file in "$@"; do
+            [ -f "$file" ] || fail "$file is not a file"
+            extract_into "$file" "$dest"
+        done
+        ;;
+    extract-here)
+        [ "$#" -ge 1 ] || usage
+        for file in "$@"; do
+            [ -f "$file" ] || fail "$file is not a file"
+            extract_here "$file"
+        done
+        ;;
+    extract-to)
+        [ "$#" -ge 1 ] || usage
+        for file in "$@"; do
+            [ -f "$file" ] || fail "$file is not a file"
+            extract_to_folder "$file"
+        done
+        ;;
+    open)
+        [ "$#" -ge 1 ] || usage
+        open_one "$1"
+        ;;
+    compress)
+        [ "$#" -ge 1 ] || usage
+        for file in "$@"; do
+            [ -e "$file" ] || fail "$file no longer exists"
+            compress_one "$file"
+        done
+        ;;
+    *)
+        usage
+        ;;
+esac

@@ -27,6 +27,7 @@ full per-release report.
 | 0.3.0-r17.1 graphical UEFI menu, live installer shortcut, every app on the desktop, per-monitor launches **(prerelease)** | 1,272,578,048 | `007318ce6d733d643c61030ca30b77de333c0ee783110a9ec84cb36de312ddbf` | `v0.3.0-r17.1` — `reawakening-os-0.3.0-r17.1-amd64.iso` | none (release is the copy) |
 | 0.3.0-r17.2 USB boot: the medium is found by four routes, and the UEFI initrd handover works **(prerelease)** | 1,272,578,048 | `44f8bdf7e5f90349f5ff47a55c1a0b8c8e72243a408e65ae27bc0694c803159e` | `v0.3.0-r17.2` — `reawakening-os-0.3.0-r17.2-amd64.iso` | none (release is the copy) |
 | 0.3.0-r18 automatic security updates, centred taskbar, forgiving snapping, Right Alt as Super, Desktop Preferences hidden **(prerelease)** | 1,293,287,424 | `7139cec308dc7a9f2294fed932cc55bf11917573efcb102e019423bb41954bd0` | `v0.3.0-r18` — `reawakening-os-0.3.0-r18-amd64.iso` | none (release is the copy) |
+| 0.3.0-r18.1 Craig regressions: stable centred taskbar, five-second notifications, Bluetooth repair, WirePlumber audio, unattended updates, 12-hour clock, archive menu, Text Editor **(prerelease)** | 1,317,634,048 | `8c982096f7e146857dfa6d7d17bb270bec93977bb3c15f8358e32bfd18f7a32a` | `v0.3.0-r18.1` — `reawakening-os-0.3.0-r18.1-amd64.iso` | none (release is the copy) |
 
 ## Naming
 
@@ -40,6 +41,18 @@ applies to new images only.
 
 ## How each one was verified
 
+- **r18.1**: published as a prerelease with the ISO and its `.sha256` report.
+  Verified from the shipped image in QEMU (BIOS optical boot): the centred
+  taskbar with a running application, the launcher, a client-requested "never
+  expire" notification (Blueman's exact case) gone after five seconds with an
+  empty `makoctl list`, Compress… creating a ZIP, Extract Here producing a
+  collision-safe `Documents (2)`, and the shipped squashfs carrying the mako
+  config in every home and skel, the `[refurb-archive]` first entry in libfm's
+  archiver list, the helper link, no dead action files, and xarchiver as the
+  archive default. `cargo test` 60 passed; `check-config.sh` all passed with a
+  rewritten r18.1 group. Not proven: Bluetooth reconnection, Jellyfin through
+  Brave, the daily security install, the desktop New Text Document rename and
+  double-click, and multi-monitor behaviour — see `round-18-1.md`.
 - **r18**: published as a prerelease with the ISO and its `.sha256` report.
   Verified from the shipped ISO: `filesystem.squashfs` was extracted from it and
   the corrected Welcome text, the security policy and a `refurb-shell` binary

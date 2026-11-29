@@ -687,10 +687,31 @@ pub fn bt_devices() -> Vec<BtDevice> {
     out
 }
 
+/// Pair, trust and connect in that order.
+///
+/// These used to be three concurrent `bluetoothctl` processes. Trust could land
+/// before or after the pair, and losing it is not cosmetic: BlueZ only
+/// reconnects automatically to a device it trusts, so a device could pair, work
+/// for one session and then never come back on its own. The device is also
+/// re-trusted after pairing, which is the state the reconnect policy needs.
 pub fn bt_pair_and_connect(mac: &str) {
-    spawn("bluetoothctl", &["pair", mac]);
-    spawn("bluetoothctl", &["trust", mac]);
-    spawn("bluetoothctl", &["connect", mac]);
+    let mac = mac.to_string();
+    std::thread::spawn(move || {
+        let _ = run("bluetoothctl", &["trust", &mac]);
+        // A device that is already paired returns an error here; that is not a
+        // failure to connect, so the result is deliberately not checked.
+        let _ = run("bluetoothctl", &["pair", &mac]);
+        let _ = run("bluetoothctl", &["trust", &mac]);
+        if run("bluetoothctl", &["connect", &mac]).is_none() {
+            // The usual state after earbuds go into their case is a half-open
+            // session that BlueZ still believes is connecting. Dropping it and
+            // trying once more is what removes the "forget and pair again"
+            // workaround; the pairing and its keys are left untouched.
+            let _ = run("bluetoothctl", &["disconnect", &mac]);
+            std::thread::sleep(std::time::Duration::from_millis(800));
+            let _ = run("bluetoothctl", &["connect", &mac]);
+        }
+    });
 }
 
 pub fn bt_disconnect(mac: &str) {
@@ -1201,6 +1222,52 @@ pub fn set_security_auto(on: bool) -> Result<(), String> {
 /// It is only ever shown, never acted on: nothing restarts the machine.
 pub fn reboot_required() -> bool {
     std::path::Path::new("/var/run/reboot-required").exists()
+}
+
+/// Say once that an installed security update recommends a restart.
+///
+/// The marker is keyed on the marker file's modification time, so a shell that
+/// restarts or a second sign-in does not repeat the message, while the next
+/// batch of updates (a new mtime) does. The notification is informational: it
+/// expires on mako's five-second timeout and the recommendation stays in
+/// Settings → Updates for as long as `/var/run/reboot-required` exists.
+pub fn reboot_notice_once() {
+    if !reboot_required() {
+        return;
+    }
+    let stamp = std::fs::metadata("/var/run/reboot-required")
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|when| when.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|since| since.as_secs())
+        .unwrap_or(0)
+        .to_string();
+    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let dir = home.join(".cache/refurb");
+    let marker = dir.join("reboot-notified");
+    if std::fs::read_to_string(&marker)
+        .map(|last| last.trim() == stamp)
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(&marker, format!("{stamp}\n"));
+    spawn(
+        "notify-send",
+        &[
+            "-a",
+            "Reawakening OS",
+            "-t",
+            "5000",
+            "-u",
+            "normal",
+            "Security updates installed",
+            "A restart is recommended to finish applying updates. Restart whenever you're ready.",
+        ],
+    );
 }
 
 pub fn run_update_check() -> Result<UpdateScan, String> {

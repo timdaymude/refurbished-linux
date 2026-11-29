@@ -1,0 +1,71 @@
+#!/bin/sh
+# The two small desktop conveniences: a text editor that is called what it is,
+# and a "New Text Document" template.
+set -e
+
+# ---- Text Editor ---------------------------------------------------------
+#
+# Mousepad is the editor; its menu name is not. Upstream ships the desktop entry
+# in one of two names depending on the version, so both are checked and only the
+# one that exists is edited. Editing it in place (rather than shadowing it from
+# /usr/local/share) keeps exactly one entry in the menu.
+editor=""
+for entry in /usr/share/applications/org.xfce.mousepad.desktop \
+             /usr/share/applications/mousepad.desktop; do
+    [ -f "$entry" ] || continue
+    sed -i 's/^Name=.*/Name=Text Editor/' "$entry"
+    if grep -q '^GenericName=' "$entry"; then
+        sed -i 's/^GenericName=.*/GenericName=Text Editor/' "$entry"
+    else
+        sed -i '/^Name=Text Editor$/a GenericName=Text Editor' "$entry"
+    fi
+    if grep -q '^Categories=' "$entry"; then
+        sed -i 's/^Categories=.*/Categories=Utility;TextEditor;/' "$entry"
+    else
+        sed -i '/^Name=Text Editor$/a Categories=Utility;TextEditor;' "$entry"
+    fi
+    if grep -q '^NoDisplay=' "$entry"; then
+        sed -i 's/^NoDisplay=.*/NoDisplay=false/' "$entry"
+    fi
+    editor=$(basename "$entry")
+done
+
+# A .txt file opened from the file manager or the desktop goes to the editor.
+# /etc/xdg/mimeapps.list is the system-wide default; a user's own file still
+# wins, so a later choice in the file manager is respected.
+if [ -n "$editor" ]; then
+    cat > /etc/xdg/mimeapps.list <<EOF
+[Default Applications]
+text/plain=$editor
+text/x-log=$editor
+application/x-shellscript=$editor
+text/x-csrc=$editor
+text/x-python=$editor
+application/zip=xarchiver.desktop
+application/x-zip-compressed=xarchiver.desktop
+application/x-tar=xarchiver.desktop
+application/gzip=xarchiver.desktop
+application/x-compressed-tar=xarchiver.desktop
+application/x-bzip2=xarchiver.desktop
+application/x-xz=xarchiver.desktop
+application/x-7z-compressed=xarchiver.desktop
+application/x-rar=xarchiver.desktop
+application/vnd.rar=xarchiver.desktop
+EOF
+fi
+
+command -v update-desktop-database >/dev/null 2>&1 &&
+    update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+
+# ---- New Text Document ---------------------------------------------------
+#
+# PCManFM's "Create New" submenu is built from the user's Templates directory.
+# The live and installed homes are filled by 0500-session; /etc/skel covers
+# accounts created later (for example by Calamares).
+install -d -m 0755 /etc/skel/Templates
+if [ ! -e "/etc/skel/Templates/New Text Document.txt" ]; then
+    : > "/etc/skel/Templates/New Text Document.txt"
+fi
+chmod 0644 "/etc/skel/Templates/New Text Document.txt"
+
+echo "0960-desktop-apps: Text Editor is $editor; New Text Document template installed"

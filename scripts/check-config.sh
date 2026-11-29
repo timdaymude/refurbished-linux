@@ -530,6 +530,101 @@ else
     err "Desktop Preferences is either still listed or PCManFM was removed"
 fi
 
+echo "== r18.1: taskbar icons, notifications, Bluetooth, audio, clock, archives, editor"
+# Running windows are compact icons in one centred group, each with a running
+# pip; a titled chip per window is what pulled the group sideways.
+if grep -q 'fn running_pip' "$ROOT/shell/refurb-shell/src/ui/bar.rs" && \
+   grep -q 'fn glyph_for_app_id' "$ROOT/shell/refurb-shell/src/ui/bar.rs" && \
+   grep -q 'Action::ActivateToplevel(target)' "$ROOT/shell/refurb-shell/src/ui/bar.rs" && \
+   ! grep -q 'chip_w' "$ROOT/shell/refurb-shell/src/ui/bar.rs"; then
+    ok "running windows are compact icons in the centred group, with a pip"
+else
+    err "the taskbar still draws a titled chip per window"
+fi
+# mako must cap the timeout, not merely supply a default: a client asking for
+# "never expire" is what left the Bluetooth notification on screen.
+# mako 1.10 reads only $HOME/.config/mako/config and rejects the entire file on
+# one out-of-range value (max-icon-size has a minimum of 1), so both the copy
+# into each home and the valid value are required.
+if grep -q '^ignore-timeout=1$' "$INC/etc/xdg/mako/config" && \
+   grep -q '^default-timeout=5000$' "$INC/etc/xdg/mako/config" && \
+   grep -q '^max-icon-size=1$' "$INC/etc/xdg/mako/config" && \
+   ! grep -q '^max-icon-size=0$' "$INC/etc/xdg/mako/config" && \
+   grep -q 'install -D -m 0644 /etc/xdg/mako/config "$home/.config/mako/config"' \
+       "$DISTRO/config/hooks/normal/0500-session.hook.chroot"; then
+    ok "every notification, including Bluetooth, expires after five seconds"
+else
+    err "a client can still pin a notification on screen forever"
+fi
+# No first-login announcement; only a real installed update earns a message.
+if ! grep -q 'security-auto-noticed' "$INC/usr/bin/refurb-session" && \
+   grep -q 'reboot_notice_once' "$ROOT/shell/refurb-shell/src/system.rs" && \
+   grep -q 'Security updates installed' "$ROOT/shell/refurb-shell/src/system.rs"; then
+    ok "the security-update announcement is gone; a restart recommendation is not"
+else
+    err "the first-login announcement is back, or the restart notice is missing"
+fi
+# BlueZ: accept a re-pair instead of refusing stale keys, and retry reconnects.
+bt_hook="$DISTRO/config/hooks/normal/0950-bluetooth.hook.chroot"
+if grep -q 'JustWorksRepairing always' "$bt_hook" && \
+   grep -q 'AutoEnable true' "$bt_hook" && \
+   grep -q 'ReconnectAttempts 7' "$bt_hook" && \
+   grep -q 'ReconnectIntervals 1,2,4,8,16,32,64' "$bt_hook" && \
+   grep -q 'trust", &mac' "$ROOT/shell/refurb-shell/src/system.rs"; then
+    ok "BlueZ accepts re-pairing, trusts paired devices and retries reconnection"
+else
+    err "the Bluetooth reconnect policy is missing or a pairing is not trusted"
+fi
+# WirePlumber 0.5 ignores node.suspend-on-idle; the session-manager property is
+# what keeps the speaker awake so Brave's first audio frame is not silent.
+if grep -q 'session.suspend-timeout-seconds = 0' \
+       "$INC/etc/wireplumber/wireplumber.conf.d/51-refurb-audio.conf" && \
+   grep -q 'node.suspend-on-idle = false' \
+       "$INC/etc/wireplumber/wireplumber.conf.d/51-refurb-audio.conf"; then
+    ok "the built-in output does not idle-suspend under WirePlumber 0.5"
+else
+    err "the audio sink can still suspend and delay the first seconds of playback"
+fi
+# 12-hour is the default for a new account; a saved choice still wins.
+if grep -q 'impl Default for Clock' "$ROOT/shell/refurb-shell/src/prefs.rs" && \
+   sed -n '/impl Default for Clock/,/^}/p' "$ROOT/shell/refurb-shell/src/prefs.rs" | \
+       grep -q 'Clock::H12'; then
+    ok "a new account starts with a 12-hour clock"
+else
+    err "the clock still defaults to 24-hour time"
+fi
+# PCManFM 1.4 has no custom context-menu actions; its own Compress/Extract
+# entries are routed to the helper through libfm's archiver list, and Xarchiver
+# opens archives. The old DES-EMA files must not come back: they are inert.
+archiver_hook="$DISTRO/config/hooks/normal/0955-libfm-archiver.hook.chroot"
+actions="$INC/usr/share/file-manager/actions"
+if [ -x "$INC/usr/lib/refurb/refurb-archive" ] && \
+   grep -q 'extract-into)' "$INC/usr/lib/refurb/refurb-archive" && \
+   grep -q '^\[refurb-archive\]$' "$archiver_hook" && \
+   grep -q '^create=/usr/local/bin/refurb-archive compress %F$' "$archiver_hook" && \
+   grep -q '^extract=/usr/local/bin/refurb-archive extract-here %F$' "$archiver_hook" && \
+   grep -q '^extract_to=/usr/local/bin/refurb-archive extract-into %d %F$' "$archiver_hook" && \
+   grep -q 'file-manager/actions/set-wallpaper.desktop' \
+       "$DISTRO/config/hooks/normal/0500-session.hook.chroot" && \
+   [ ! -e "$actions/refurb-extract-here.desktop" ] && \
+   [ ! -e "$actions/refurb-compress-zip.desktop" ] && \
+   grep -q '^xarchiver$' "$DISTRO/config/package-lists/refurb-desktop.list.chroot" && \
+   grep -q '^libarchive-tools$' "$DISTRO/config/package-lists/refurb-desktop.list.chroot" && \
+   grep -q 'application/zip=xarchiver.desktop' \
+       "$DISTRO/config/hooks/normal/0960-desktop-apps.hook.chroot"; then
+    ok "Files' Compress/Extract Here/Extract To entries run the archive helper, and Xarchiver opens archives"
+else
+    err "the file manager's archive entries are not wired to a working helper"
+fi
+if grep -q '^mousepad$' "$DISTRO/config/package-lists/refurb-desktop.list.chroot" && \
+   grep -q 'Name=Text Editor' "$DISTRO/config/hooks/normal/0960-desktop-apps.hook.chroot" && \
+   grep -q 'New Text Document.txt' "$DISTRO/config/hooks/normal/0500-session.hook.chroot" && \
+   grep -q 'DeskNewText' "$ROOT/shell/refurb-shell/src/session/mod.rs"; then
+    ok "Text Editor and New Text Document are wired on the desktop and in the file manager"
+else
+    err "the text editor or the new-document action is missing"
+fi
+
 # The service that must stay masked is the offline updater, not the security
 # timer: an outage here would silently stop security patches.
 echo "== no offline packagekit update daemon or indexer is enabled"

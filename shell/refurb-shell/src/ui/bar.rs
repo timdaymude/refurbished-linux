@@ -148,26 +148,34 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
     }
 
     // ---- taskbar ---------------------------------------------------------
-    // The launcher, the pinned applications and the running windows are one
-    // group. Settings → Appearance says whether that group sits in the middle
-    // of the screen (the default, as on Windows 11) or starts at the left
-    // edge like older Windows. The status cluster above always stays right.
+    // The launcher, the pinned applications and one compact icon per running
+    // application are a single group. Settings → Appearance says whether that
+    // group sits in the middle of the screen (the default, as on Windows 11) or
+    // starts at the left edge like older Windows. The status cluster above
+    // always stays right.
+    //
+    // Running applications are icons, not 150-pixel text tabs. Drawing a titled
+    // chip per window pulled the whole group sideways every time a program
+    // opened, which is exactly the behaviour the owner reported. One icon per
+    // application also means a second Brave window focuses the same icon
+    // instead of adding a duplicate.
     let group_left = 4.0;
+    let icon_w = 34.0;
+    let icon_gap = 4.0;
+    let launcher_w = 33.0;
+    let space = (right - group_left - 6.0).max(0.0);
     let mut left = group_left;
-    let space = right - group_left - 6.0;
+
     if space > 60.0 {
-        // Pinned applications come first, so a window can never push them off
-        // the edge of the bar. They are drawn whether or not they are running;
-        // the accent background and the pip are the running state.
-        let pinned: Vec<(usize, bool)> = cx
+        // Pinned applications keep their place whether or not they are running;
+        // the tint and the pip are the running state.
+        let pinned: Vec<(usize, bool, bool)> = cx
             .st
             .taskbar
             .iter()
             .map(|&index| {
-                let running = cx
-                    .st
-                    .apps
-                    .get(index)
+                let app = cx.st.apps.get(index);
+                let running = app
                     .map(|app| {
                         cx.st
                             .toplevels
@@ -175,37 +183,72 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
                             .any(|t| apps::matches_toplevel(app, &t.app_id))
                     })
                     .unwrap_or(false);
-                (index, running)
+                let active = app
+                    .map(|app| {
+                        cx.st
+                            .toplevels
+                            .iter()
+                            .any(|t| t.active && apps::matches_toplevel(app, &t.app_id))
+                    })
+                    .unwrap_or(false);
+                (index, running, active)
             })
             .collect();
-        let windows: Vec<usize> = cx
-            .st
-            .toplevels
-            .iter()
-            .enumerate()
-            .filter(|(_, toplevel)| {
-                !cx.st.taskbar.iter().any(|&index| {
-                    cx.st
-                        .apps
-                        .get(index)
-                        .map(|app| apps::matches_toplevel(app, &toplevel.app_id))
-                        .unwrap_or(false)
-                })
-            })
-            .map(|(index, _)| index)
-            .collect();
-        let chip_w = 150.0f32.min(space / windows.len().max(1) as f32 - 4.0);
+
+        // Everything else, grouped by application. A window that belongs to a
+        // pinned application is already represented above, so it never adds a
+        // second icon. `active` holds the focused window of the group, which is
+        // the one a click should raise.
+        let mut groups: Vec<(String, Vec<usize>, Option<usize>)> = Vec::new();
+        for (index, toplevel) in cx.st.toplevels.iter().enumerate() {
+            let pinned_window = cx.st.taskbar.iter().any(|&pin| {
+                cx.st
+                    .apps
+                    .get(pin)
+                    .map(|app| apps::matches_toplevel(app, &toplevel.app_id))
+                    .unwrap_or(false)
+            });
+            if pinned_window {
+                continue;
+            }
+            // Windows without an app_id (some X11 clients) still get their own
+            // icon instead of disappearing from the bar.
+            let key = if toplevel.app_id.trim().is_empty() {
+                format!("title:{}", toplevel.title.to_lowercase())
+            } else {
+                toplevel.app_id.trim().to_lowercase()
+            };
+            if let Some(group) = groups.iter_mut().find(|group| group.0 == key) {
+                group.1.push(index);
+                if toplevel.active {
+                    group.2 = Some(index);
+                }
+            } else {
+                let active = if toplevel.active { Some(index) } else { None };
+                groups.push((key, vec![index], active));
+            }
+        }
 
         // Measure the whole group before drawing any of it: centring needs the
-        // total width, and measuring is what decides whether the window chips
-        // fit at all.
-        let launcher_w = 21.0 + 12.0;
-        let chips = if chip_w >= 44.0 { windows.len() } else { 0 };
-        let total = launcher_w
-            + pinned.len() as f32 * 38.0
-            + chips as f32 * (chip_w + 4.0);
+        // total width. Icons that cannot fit are dropped from the end rather
+        // than pushing the launcher off the screen.
+        let room = if space > launcher_w {
+            ((space - launcher_w) / (icon_w + icon_gap)).floor() as usize
+        } else {
+            0
+        };
+        let slots = pinned.len() + groups.len();
+        let shown = slots.min(room);
+        let total = launcher_w + shown as f32 * (icon_w + icon_gap);
+        // Windows centres the group on the screen, not in the space left of
+        // the tray. Centring inside `space` put it about half a tray-width to
+        // the left of true centre. If the group would reach the status cluster
+        // it slides left just far enough to keep the two apart.
         let offset = match cx.st.taskbar_align {
-            prefs::Taskbar::Center => ((space - total) / 2.0).max(0.0),
+            prefs::Taskbar::Center => {
+                let ideal = (w - total) / 2.0 - group_left;
+                ideal.clamp(0.0, (space - total).max(0.0))
+            }
             prefs::Taskbar::Left => 0.0,
         };
         left = group_left + offset;
@@ -221,74 +264,67 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
             theme::card(),
             2.2,
         );
-        cx.hit(render::rect(left, 0.0, chip.width() + 12.0, h), Action::LauncherOpen);
+        cx.hit(render::rect(left, 0.0, launcher_w, h), Action::LauncherOpen);
         left = chip.right() + 12.0;
 
-        for (index, running) in pinned {
-            let r = render::rect(left, 4.0, 34.0, h - 8.0);
-            if r.right() > right {
+        let mut slots_left = shown;
+        for (index, running, active) in &pinned {
+            if slots_left == 0 {
                 break;
             }
-            if running {
+            slots_left -= 1;
+            let r = render::rect(left, 4.0, icon_w, h - 8.0);
+            if *active {
                 render::round(cx.pm, r, theme::RADIUS_SM, theme::accent_soft());
             } else if cx.hot(r) {
                 render::round(cx.pm, r, theme::RADIUS_SM, theme::line_soft());
             }
-            if let Some(app) = cx.st.apps.get(index) {
+            let glyph = cx.st.apps.get(*index).map(super::glyph_for);
+            if let Some(glyph) = glyph {
                 cx.glyph(
-                    super::glyph_for(app),
+                    glyph,
                     render::rect(r.x() + 9.0, r.y() + 6.0, 16.0, 16.0),
-                    if running { theme::accent_deep() } else { theme::ink() },
+                    if *active {
+                        theme::accent_deep()
+                    } else {
+                        theme::ink()
+                    },
                     1.9,
                 );
             }
-            if running {
-                render::circle(cx.pm, r.x() + r.width() / 2.0, r.bottom() - 3.0, 2.0, theme::accent());
+            if *running {
+                running_pip(cx, r, *active);
             }
-            cx.hit(r, Action::LaunchPinned(index));
-            left = r.right() + 4.0;
+            cx.hit(r, Action::LaunchPinned(*index));
+            left = r.right() + icon_gap;
         }
 
-        // Window chips for everything that is not one of those pinned
-        // applications. A second Brave window focuses the same single icon
-        // instead of adding a duplicate, which is what was asked for.
-        for &i in &windows {
-            if chip_w < 44.0 {
+        for (app_id, windows, active) in &groups {
+            if slots_left == 0 {
                 break;
             }
-            let t = &cx.st.toplevels[i];
-            let r = render::rect(left, 4.0, chip_w, h - 8.0);
-            if r.right() > right {
-                break;
+            slots_left -= 1;
+            let r = render::rect(left, 4.0, icon_w, h - 8.0);
+            if active.is_some() {
+                render::round(cx.pm, r, theme::RADIUS_SM, theme::accent_soft());
+            } else if cx.hot(r) {
+                render::round(cx.pm, r, theme::RADIUS_SM, theme::line_soft());
             }
-            let hit_hot = cx.hot(r);
-            if hit_hot || t.active {
-                render::round(
-                    cx.pm,
-                    r,
-                    theme::RADIUS_SM,
-                    if t.active { theme::accent_soft() } else { theme::line_soft() },
-                );
-            }
-            let dot = render::rect(r.x() + 8.0, r.y() + (r.height() - 12.0) / 2.0, 12.0, 12.0);
+            let glyph = glyph_for_app_id(cx, app_id);
             cx.glyph(
-                icons::Glyph::Dot,
-                dot,
-                if t.active { theme::accent() } else { theme::ink_faint() },
+                glyph,
+                render::rect(r.x() + 9.0, r.y() + 6.0, 16.0, 16.0),
+                if active.is_some() {
+                    theme::accent_deep()
+                } else {
+                    theme::ink()
+                },
                 1.9,
             );
-            let title = cx.ellip(&t.title, theme::T_BAR, MEDIUM, chip_w - 34.0);
-            cx.t(
-                dot.right() + 5.0,
-                r.y(),
-                r.height(),
-                &title,
-                theme::T_BAR,
-                MEDIUM,
-                if t.active { theme::accent_deep() } else { theme::ink() },
-            );
-            cx.hit(r, Action::ActivateToplevel(i));
-            left = r.right() + 4.0;
+            running_pip(cx, r, active.is_some());
+            let target = (*active).unwrap_or(windows[0]);
+            cx.hit(r, Action::ActivateToplevel(target));
+            left = r.right() + icon_gap;
         }
     }
 
@@ -296,5 +332,54 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
     // focused, which is the only "decoration" the bar uses.
     if !cx.st.toplevels.is_empty() && right - left > 8.0 {
         render::vline(cx.pm, right + 3.0, h * 0.3, h * 0.4, theme::line());
+    }
+}
+
+/// The indicator under a running application: a small dot for a window that is
+/// running in the background, a wider bar for the window that has the focus.
+/// A Windows-style taskbar keeps both, and the difference is what makes the
+/// active application obvious without a text label.
+fn running_pip(cx: &mut Ctx, tile: tiny_skia::Rect, active: bool) {
+    let (width, color) = if active {
+        (12.0, theme::accent())
+    } else {
+        (5.0, theme::ink_soft())
+    };
+    let x = tile.x() + (tile.width() - width) / 2.0;
+    render::round(
+        cx.pm,
+        render::rect(x, tile.bottom() - 3.5, width, 2.5),
+        1.25,
+        color,
+    );
+}
+
+/// A running window's icon. Pinned applications have a catalogue entry to read
+/// it from; anything else is matched by its app_id, so a second copy of an
+/// application looks the same as the first.
+fn glyph_for_app_id(cx: &Ctx, app_id: &str) -> icons::Glyph {
+    let id = app_id.trim().to_lowercase();
+    if let Some(app) = cx
+        .st
+        .apps
+        .iter()
+        .find(|app| apps::matches_toplevel(app, &id))
+    {
+        return super::glyph_for(app);
+    }
+    if id.contains("brave") || id.contains("chromium") || id.contains("firefox") {
+        icons::Glyph::Globe
+    } else if id.contains("foot") || id.contains("terminal") || id.contains("konsole") {
+        icons::Glyph::Terminal
+    } else if id.contains("pcmanfm") || id.contains("file") || id.contains("nautilus") {
+        icons::Glyph::Folder
+    } else if id.contains("mousepad") || id.contains("editor") {
+        icons::Glyph::Doc
+    } else if id.contains("jellyfin") {
+        icons::Glyph::Display
+    } else if id.contains("settings") || id.contains("control") {
+        icons::Glyph::Gear
+    } else {
+        icons::Glyph::Apps
     }
 }

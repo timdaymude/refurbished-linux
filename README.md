@@ -4,7 +4,7 @@
 
 A small, quick, browser-first operating system for computers that modern systems
 have left behind: dual-core, 2 GB of RAM, an old integrated GPU, a spinning disk.
-Version **0.3.0** (release r18, test image) — dark by default, with a bootable ISO that
+Version **0.3.0** (release r18.1, test image) — dark by default, with a bootable ISO that
 installs with the Calamares graphical installer and ships the Reawakening
 wallpapers.
 
@@ -41,6 +41,40 @@ icons, its own font, its own interaction model — running on top of the tiny
 ## Status: read this before trusting anything
 
 **Verified**
+
+- `reawakening-os-0.3.0-r18.1-amd64.iso` builds end to end and is
+  **1,317,634,048 bytes** with SHA256
+  (`8c982096f7e146857dfa6d7d17bb270bec93977bb3c15f8358e32bfd18f7a32a`). r18.1
+  is the corrective round after r18 was used on Craig (Acer Chromebook,
+  2 GB RAM). The **taskbar keeps its centred group with compact icons** — one
+  icon per application, a running pip, the active one accented, centred on the
+  full screen width and clamped clear of the clock — while Center/Left remains
+  a saved setting. The first-login security announcement is **gone**; a real
+  installed update still earns one five-second "restart recommended" notice.
+  **Bluetooth reconnection** no longer needs a forgotten pairing
+  (`JustWorksRepairing=always`, auto-enable, seven retries, sequential
+  pair/trust/connect, and no code that deletes a pairing). The **Jellyfin
+  audio delay in Brave** is traced to WirePlumber 0.5 dropping
+  `node.suspend-on-idle`, fixed with `session.suspend-timeout-seconds = 0` for
+  the built-in outputs; **Jellyfin Media Player stays** until Brave playback is
+  retested. **Notifications expire after five seconds even when a client asks
+  for "never"** — mako 1.10 only reads `$HOME/.config/mako/config`, so the old
+  `/etc/xdg` file was dead, and its `max-icon-size=0` made mako reject the whole
+  file; both are fixed and the file is copied into every home. New accounts
+  start at **12-hour time**. The file manager gains working **Compress… /
+  Extract Here / Extract To…** (PCManFM 1.4's own entries, routed to the tested
+  archive helper through `libfm`'s archiver list, with safe paths and ` (2)`
+  collisions) and xarchiver as the archive default; the dead custom-action
+  files were removed. **Text Editor** (Mousepad), the `.txt` default and
+  Right-click → New → Text Document are added. Verified from the shipped ISO in
+  QEMU: taskbar centring, launcher, the five-second notification with
+  `notify-send -t 0` and an empty `makoctl list` afterwards, Compress… creating
+  a ZIP, Extract Here creating `Documents (2)`, `cargo test` 60 passed, and
+  `check-config.sh` with a rewritten r18.1 group. A real
+  `apt-daily-upgrade.service` run on the live image loaded the security-only
+  origins and finished unattended, but found no patch to install. Not proven:
+  no Bluetooth hardware, no Jellyfin server, no second display, and no watched
+  patch install — see `docs/round-18-1.md`.
 
 - `reawakening-os-0.3.0-r18-amd64.iso` builds end to end and is
   **1,293,287,424 bytes** with SHA256

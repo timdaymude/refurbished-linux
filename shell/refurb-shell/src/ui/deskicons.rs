@@ -202,6 +202,11 @@ fn draw_menu(cx: &mut Ctx, w: f32, h: f32, menu: &desk::Menu) {
     } else {
         items.push(("New Folder".to_string(), icons::Glyph::Folder, Action::DeskNewFolder));
         items.push((
+            "New Text Document".to_string(),
+            icons::Glyph::Doc,
+            Action::DeskNewText,
+        ));
+        items.push((
             "Add Application Shortcut".to_string(),
             icons::Glyph::Plus,
             Action::DeskMenuShortcuts,

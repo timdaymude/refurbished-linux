@@ -67,16 +67,9 @@ if [ "$super_key" = "ralt" ]; then
     esac
 fi
 
-# Round 18 switched automatic security updates on for every machine. A system
-# that predates the switch says so once, in plain words, instead of changing
-# behaviour silently; the on/off control is in Settings → Updates.
-notice="$HOME/.config/reawakening/security-auto-noticed"
-if [ ! -f "$notice" ] && mkdir -p "$HOME/.config/reawakening" 2>/dev/null \
-        && : > "$notice" 2>/dev/null; then
-    ( sleep 15; notify-send -a "Reawakening OS" \
-        "Security updates now install automatically" \
-        "Debian security patches install in the background, at most once a day. Nothing restarts the computer. You can turn this off in Settings → Updates." \
-    ) >/dev/null 2>&1 &
-fi
+# Automatic security updates are ordinary built-in maintenance, not an event:
+# there is deliberately no first-login announcement. The on/off control is in
+# Settings → Updates and the explanation is in the documentation. Only an
+# actual result (a patch that recommends a restart) is worth a notification.
 
 exec /usr/lib/refurb/session-launch

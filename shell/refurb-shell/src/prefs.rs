@@ -8,13 +8,21 @@
 use std::io;
 use std::path::PathBuf;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Clock {
-    /// 24-hour, the Debian default. `17:05`.
-    #[default]
+    /// 24-hour. `17:05`.
     H24,
-    /// 12-hour with AM/PM, for people who read a wall clock that way.
+    /// 12-hour with AM/PM. `5:05 PM`.
     H12,
+}
+
+/// A new account gets the clock most people read: 12-hour with AM/PM. The
+/// choice is only a default for a missing preference file; a saved `24` (from
+/// Settings or from an earlier release) is still read back unchanged.
+impl Default for Clock {
+    fn default() -> Self {
+        Clock::H12
+    }
 }
 
 impl Clock {
@@ -44,7 +52,10 @@ impl Clock {
     pub fn from_text(text: &str) -> Clock {
         match text.trim() {
             "12" | "12h" | "12-hour" => Clock::H12,
-            _ => Clock::H24,
+            "24" | "24h" | "24-hour" => Clock::H24,
+            // A missing or unreadable preference is a new account, not a
+            // request for 24-hour time.
+            _ => Clock::default(),
         }
     }
 }
@@ -221,8 +232,10 @@ mod tests {
     fn the_saved_choice_is_read_back() {
         assert_eq!(Clock::from_text("12\n"), Clock::H12);
         assert_eq!(Clock::from_text("24"), Clock::H24);
-        assert_eq!(Clock::from_text("nonsense"), Clock::H24);
-        assert_eq!(Clock::default(), Clock::H24);
+        // An unreadable file is treated as no choice at all, and a new account
+        // now starts in 12-hour time.
+        assert_eq!(Clock::from_text("nonsense"), Clock::H12);
+        assert_eq!(Clock::default(), Clock::H12);
     }
 
     #[test]

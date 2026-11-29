@@ -1283,6 +1283,27 @@ impl Session {
                     Err(error) => self.app.st.desk.say(error),
                 }
             }
+            // Same as New Folder, except the file is created empty and the
+            // name is selected for typing at once: a new document with a
+            // default name nobody wants is only half the Windows behaviour.
+            Action::DeskNewText => {
+                self.app.st.desk.menu = None;
+                match desk::new_text_file() {
+                    Ok(name) => {
+                        desk::refresh(&mut self.app.st.desk, true);
+                        let index = self
+                            .app
+                            .st
+                            .desk
+                            .icons
+                            .iter()
+                            .position(|icon| icon.file == name);
+                        self.app.st.desk.selected = index;
+                        self.app.st.desk.renaming = index.map(|index| (index, name));
+                    }
+                    Err(error) => self.app.st.desk.say(error),
+                }
+            }
             Action::DeskRefresh => {
                 self.app.st.desk.menu = None;
                 desk::refresh(&mut self.app.st.desk, true);
@@ -2373,6 +2394,12 @@ impl Session {
                         .map(|when| when.elapsed() < Duration::from_millis(1500))
                         .unwrap_or(false);
                 self.app.apply_status(*status, keep);
+                // A security update that needs a restart leaves Debian's marker
+                // behind. Say so once, briefly; the recommendation stays in
+                // Settings → Updates and nothing restarts on its own.
+                if self.app.st.status.reboot_required {
+                    system::reboot_notice_once();
+                }
             }
             Msg::VolumeApplied(result) => match result {
                 Ok((level, muted)) => {

@@ -1,5 +1,14 @@
 # Reawakening OS notification defaults.
 #
+# mako 1.10 only reads $HOME/.config/mako/config; it has no system-wide path.
+# This file is the template: 0500-session copies it into every home at build
+# time and into /etc/skel for accounts created later. Keeping it here, rather
+# than editing each home by hand, leaves one place to change the policy.
+#
+# Every key must be valid: mako rejects the whole file (and silently falls back
+# to its defaults, where a notification lives forever) if one value is out of
+# range. max-icon-size has a minimum of 1, even with icons disabled.
+#
 # mako's built-in look is light grey on white, which is unreadable against this
 # desktop's dark theme. These values are deliberately restrained: no icons, a
 # short timeout, and no shadow or transparency effects that cost frames on the
@@ -14,10 +23,16 @@ margin=12
 width=340
 height=160
 max-visible=3
-default-timeout=6000
-ignore-timeout=0
+# Five seconds for ordinary information, and `ignore-timeout=1` makes that a
+# ceiling as well as a default. Without it a client that asks for "never
+# expire" wins: blueman sends the earbuds' "Connected 100%" that way, so it sat
+# in the corner until it was clicked. Timeout is presentation only; it has no
+# effect on the Bluetooth connection itself. Important text stays readable in
+# mako's history and, for updates, in Settings → Updates.
+default-timeout=5000
+ignore-timeout=1
 font=DejaVu Sans 11
 anchor=top-right
 layer=overlay
 icons=0
-max-icon-size=0
+max-icon-size=1

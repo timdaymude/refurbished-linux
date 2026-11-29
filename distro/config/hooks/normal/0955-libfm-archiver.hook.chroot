@@ -1,0 +1,72 @@
+#!/bin/sh
+# Point the file manager's own archive menu at this image's helper.
+#
+# PCManFM 1.4 has no custom context-menu actions any more (the old DES-EMA
+# files are inert), but it does keep libfm's built-in "Compress...",
+# "Extract Here" and "Extract To..." entries. libfm reads the commands behind
+# those entries from /usr/share/libfm/archivers.list.
+#
+# The [refurb-archive] group below is prepended, so libfm's default-archiver
+# search (first program found in PATH) selects it ahead of xarchiver. The
+# commands run /usr/local/bin/refurb-archive, a link to the same helper that
+# owns the safety rules: unpack into a private directory, refuse absolute and
+# ".." paths, and never overwrite an existing file.
+#
+# xarchiver stays installed and becomes the default handler for archive files,
+# which is what "Open Archive" / double-click uses. Only its create dialog is
+# bypassed, because its format list is empty in this build.
+set -e
+
+# r18.1 shipped four DES-EMA files before this was understood. They never
+# appear in PCManFM 1.4, and a rebuilt root keeps files that includes.chroot no
+# longer carries, so remove them explicitly from the system and every home.
+rm -f /usr/share/file-manager/actions/refurb-extract-here.desktop \
+      /usr/share/file-manager/actions/refurb-extract-to.desktop \
+      /usr/share/file-manager/actions/refurb-open-archive.desktop \
+      /usr/share/file-manager/actions/refurb-compress-zip.desktop
+for home in /root /home/* /etc/skel; do
+    [ -d "$home" ] || continue
+    rm -f "$home/.local/share/file-manager/actions/refurb-extract-here.desktop" \
+          "$home/.local/share/file-manager/actions/refurb-extract-to.desktop" \
+          "$home/.local/share/file-manager/actions/refurb-open-archive.desktop" \
+          "$home/.local/share/file-manager/actions/refurb-compress-zip.desktop"
+done
+
+helper=/usr/lib/refurb/refurb-archive
+[ -f "$helper" ] || {
+    echo "0955-libfm-archiver: $helper is missing" >&2
+    exit 1
+}
+chmod 0755 "$helper"
+ln -sf "$helper" /usr/local/bin/refurb-archive
+
+list=/usr/share/libfm/archivers.list
+if [ -f "$list" ] && ! grep -q '^\[refurb-archive\]$' "$list"; then
+    tmp=$(mktemp)
+    cat > "$tmp" <<'CONF'
+[refurb-archive]
+create=/usr/local/bin/refurb-archive compress %F
+extract=/usr/local/bin/refurb-archive extract-here %F
+extract_to=/usr/local/bin/refurb-archive extract-into %d %F
+mime_types=application/zip;application/x-zip-compressed;application/x-tar;application/gzip;application/x-gzip;application/x-compressed-tar;application/x-bzip2;application/x-bzip-compressed-tar;application/x-xz;application/x-xz-compressed-tar;application/x-7z-compressed;application/x-rar;application/vnd.rar;application/x-lzma;application/x-lzip;application/x-lz4;application/x-zstd;application/x-cpio;application/x-archive;
+
+CONF
+    cat "$list" >> "$tmp"
+    cat "$tmp" > "$list"
+    rm -f "$tmp"
+fi
+
+# PCManFM remembers the chosen archiver in ~/.config/libfm/libfm.conf. A fresh
+# account has no such file, so the first entry found in PATH wins, but an
+# account that already picked xarchiver keeps it until the entry is changed. The
+# menu still works in that case, through xarchiver's own commands, so this is a
+# preference for the tested helper rather than a hard requirement.
+for home in /root /home/* /etc/skel; do
+    [ -d "$home" ] || continue
+    conf="$home/.config/libfm/libfm.conf"
+    if [ -f "$conf" ] && ! grep -q '^archiver=' "$conf"; then
+        sed -i '/^\[config\]$/a archiver=refurb-archive' "$conf"
+    fi
+done
+
+echo "0955-libfm-archiver: archive menu uses refurb-archive; xarchiver opens archives"

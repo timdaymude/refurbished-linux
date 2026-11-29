@@ -12,6 +12,7 @@
 //! stick's files appear without polling the disk in a loop.
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -63,6 +64,37 @@ pub struct Press {
     pub at: (f64, f64),
 }
 
+/// One file that was cut or copied on the desktop, waiting for Paste.
+///
+/// The desktop keeps its own clipboard instead of writing to the X11/Wayland
+/// selection: a file manager's selection format and a text editor's are
+/// different, and pretending they are the same is how Paste ends up doing
+/// nothing in either. Cut and Copy only remember the path; Paste is the moment
+/// the disk is touched, so nothing is duplicated unless it was asked for.
+#[derive(Clone, Debug)]
+pub struct Clipboard {
+    pub path: PathBuf,
+    pub name: String,
+    pub dir: bool,
+    pub cut: bool,
+}
+
+/// A card that covers the desktop until it is answered.
+#[derive(Clone, Debug)]
+pub enum Dialog {
+    /// "Delete permanently?" for one icon.
+    ConfirmDelete { icon: usize },
+    /// Name, type, size, location and modification time.
+    Properties { icon: usize },
+}
+
+/// One row of the properties card.
+#[derive(Clone, Debug)]
+pub struct Property {
+    pub label: &'static str,
+    pub value: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct State {
     pub icons: Vec<Icon>,
@@ -70,6 +102,13 @@ pub struct State {
     pub menu: Option<Menu>,
     /// `(icon, text)` while a name is being typed.
     pub renaming: Option<(usize, String)>,
+    /// The part of the old name that typing keeps — normally the extension.
+    /// Windows selects the base name and leaves the extension alone, so
+    /// `notes.txt` becomes `budget.txt` instead of `notes.txtbudget`.
+    pub rename_keep: String,
+    /// Whether a character has been typed since the field opened. Until then the
+    /// old base name is still "selected" and the first keystroke replaces it.
+    pub rename_typed: bool,
     /// A short message shown on the desktop ("Moved to Trash", an error).
     pub notice: Option<(String, Instant)>,
     pub press: Option<Press>,
@@ -77,6 +116,10 @@ pub struct State {
     pub last_scan: Instant,
     /// Last click, for double-click detection.
     pub last_click: Option<(usize, Instant)>,
+    /// A cut or copied desktop file, waiting for Paste.
+    pub clipboard: Option<Clipboard>,
+    /// The delete confirmation or properties card, if one is open.
+    pub dialog: Option<Dialog>,
 }
 
 impl Default for State {
@@ -86,11 +129,15 @@ impl Default for State {
             selected: None,
             menu: None,
             renaming: None,
+            rename_keep: String::new(),
+            rename_typed: false,
             notice: None,
             press: None,
             signature: 0,
             last_scan: Instant::now() - Duration::from_secs(10),
             last_click: None,
+            clipboard: None,
+            dialog: None,
         }
     }
 }
@@ -98,6 +145,60 @@ impl Default for State {
 impl State {
     pub fn say(&mut self, text: impl Into<String>) {
         self.notice = Some((text.into(), Instant::now()));
+    }
+
+    /// Start typing a name over the old one. The base name (everything before
+    /// the last dot) is the part that typing replaces, which is what every
+    /// desktop has done since Windows 95.
+    pub fn begin_rename(&mut self, index: usize, name: String) {
+        self.rename_keep = match name.rfind('.') {
+            Some(dot) if dot > 0 => name[dot..].to_string(),
+            _ => String::new(),
+        };
+        self.rename_typed = false;
+        self.renaming = Some((index, name));
+    }
+
+    /// Add a typed character. The first one replaces the old base name; the
+    /// extension stays, so a document keeps its `.txt`.
+    pub fn rename_char(&mut self, c: char) {
+        if c.is_control() {
+            return;
+        }
+        let keep = self.rename_keep.clone();
+        let typed = self.rename_typed;
+        let Some((_, text)) = &mut self.renaming else {
+            return;
+        };
+        let mut body = if typed {
+            text.strip_suffix(&keep).unwrap_or(text).to_string()
+        } else {
+            String::new()
+        };
+        if body.chars().count() + keep.chars().count() >= 120 {
+            return;
+        }
+        body.push(c);
+        *text = format!("{body}{keep}");
+        self.rename_typed = true;
+    }
+
+    /// Backspace: on the untouched selection it clears the old base name and
+    /// keeps the extension, after that it deletes one character.
+    pub fn rename_backspace(&mut self) {
+        let keep = self.rename_keep.clone();
+        let typed = self.rename_typed;
+        let Some((_, text)) = &mut self.renaming else {
+            return;
+        };
+        if !typed {
+            *text = keep;
+        } else {
+            let mut body = text.strip_suffix(&keep).unwrap_or(text).to_string();
+            body.pop();
+            *text = format!("{body}{keep}");
+        }
+        self.rename_typed = true;
     }
 
     /// Forget a message whose five seconds are up. Returns true if the desktop
@@ -383,7 +484,9 @@ pub fn refresh(st: &mut State, force: bool) -> bool {
     // Indices in an open menu or rename box point into the old list.
     st.menu = None;
     st.renaming = None;
+    st.rename_typed = false;
     st.press = None;
+    st.dialog = None;
     true
 }
 
@@ -598,6 +701,178 @@ pub fn new_text_file() -> Result<String, String> {
     Err("Could not find a free name for a new text document.".into())
 }
 
+// ---------------------------------------------------------------------------
+// moving files around the desktop
+// ---------------------------------------------------------------------------
+
+pub fn clipboard_from(icon: &Icon, cut: bool) -> Clipboard {
+    Clipboard {
+        path: icon.path.clone(),
+        name: icon.file.clone(),
+        dir: icon.kind == Kind::Folder,
+        cut,
+    }
+}
+
+/// Copy `from` to `to`, following the shape of what is being copied: a folder
+/// is recreated with its contents, a symlink stays a symlink (so a link into
+/// another folder does not silently become a duplicate of its target).
+fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+    let meta = std::fs::symlink_metadata(from)?;
+    if meta.file_type().is_symlink() {
+        let target = std::fs::read_link(from)?;
+        std::os::unix::fs::symlink(target, to)
+    } else if meta.is_dir() {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        std::fs::copy(from, to).map(|_| ())
+    }
+}
+
+fn remove_tree(path: &Path) -> io::Result<()> {
+    let meta = std::fs::symlink_metadata(path)?;
+    if meta.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    }
+}
+
+/// Paste the clipboard into the desktop. Never overwrites: the same
+/// `name (2)` rule the archive helper uses applies here, so a second copy of
+/// "notes.txt" is "notes 2.txt".
+///
+/// A cut is a move, and a move into the folder the file is already in is not a
+/// move at all, so that case is reported instead of creating a duplicate.
+pub fn paste(clip: &Clipboard) -> Result<String, String> {
+    ensure_dir();
+    paste_into(&dir(), clip)
+}
+
+/// The same paste, with the destination named, so the collision rules can be
+/// tested without touching the real desktop.
+pub fn paste_into(dest: &Path, clip: &Clipboard) -> Result<String, String> {
+    if clip.cut && clip.path.parent() == Some(dest) {
+        return Err(format!("“{}” is already on the desktop.", clip.name));
+    }
+    let name = unique_name(dest, &clip.name);
+    let target = dest.join(&name);
+    if clip.cut {
+        // A rename is instant and keeps the file's timestamps; across filesystems
+        // it fails with EXDEV, which is what the copy-then-remove fallback is for.
+        std::fs::rename(&clip.path, &target)
+            .or_else(|_| copy_tree(&clip.path, &target).and_then(|()| remove_tree(&clip.path)))
+            .map_err(|e| format!("Could not move “{}”: {e}", clip.name))?;
+    } else {
+        copy_tree(&clip.path, &target)
+            .map_err(|e| format!("Could not copy “{}”: {e}", clip.name))?;
+    }
+    Ok(name)
+}
+
+/// Delete for good, after the confirmation card. Only items that are actually
+/// on the desktop can be removed: the menu that offers this only exists there,
+/// and a stale index must never be able to reach anywhere else.
+pub fn delete_forever(icon: &Icon) -> Result<(), String> {
+    delete_in(&dir(), icon)
+}
+
+pub fn delete_in(dir: &Path, icon: &Icon) -> Result<(), String> {
+    if icon.path.parent() != Some(dir) {
+        return Err("Only items on the desktop can be deleted from here.".into());
+    }
+    remove_tree(&icon.path).map_err(|e| format!("Could not delete “{}”: {e}", icon.name))
+}
+
+fn format_size(bytes: u64) -> String {
+    const K: f64 = 1024.0;
+    let b = bytes as f64;
+    if b < K {
+        format!("{bytes} bytes")
+    } else if b < K * K {
+        format!("{:.1} KB", b / K)
+    } else if b < K * K * K {
+        format!("{:.1} MB", b / (K * K))
+    } else {
+        format!("{:.1} GB", b / (K * K * K))
+    }
+}
+
+/// What the properties card shows. Everything comes from the filesystem at the
+/// moment the card opens; nothing is cached, so it is never out of date.
+pub fn properties(icon: &Icon) -> Vec<Property> {
+    let meta = std::fs::symlink_metadata(&icon.path).ok();
+    let kind = if meta.as_ref().map(|m| m.is_dir()).unwrap_or(false) {
+        "Folder".to_string()
+    } else if icon.kind == Kind::App {
+        "Application shortcut".to_string()
+    } else {
+        match icon.path.extension().and_then(|e| e.to_str()) {
+            Some(ext) if !ext.is_empty() => format!("{} file", ext.to_uppercase()),
+            _ => "File".to_string(),
+        }
+    };
+    let size = match &meta {
+        Some(m) if m.is_file() => format_size(m.len()),
+        Some(_) => "—".to_string(),
+        None => "—".to_string(),
+    };
+    // `date -r` is in every image this desktop ships and knows the local time
+    // zone, which a hand-rolled conversion would get wrong twice a year.
+    let modified = std::process::Command::new("date")
+        .arg("-r")
+        .arg(&icon.path)
+        .arg("+%Y-%m-%d %H:%M")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+        .unwrap_or_else(|| "—".to_string());
+    let location = icon
+        .path
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let permissions = meta
+        .as_ref()
+        .map(|m| {
+            use std::os::unix::fs::PermissionsExt;
+            format!("{:04o}", m.permissions().mode() & 0o7777)
+        })
+        .unwrap_or_default();
+    vec![
+        Property {
+            label: "Name",
+            value: icon.name.clone(),
+        },
+        Property {
+            label: "Type",
+            value: kind,
+        },
+        Property {
+            label: "Size",
+            value: size,
+        },
+        Property {
+            label: "Modified",
+            value: modified,
+        },
+        Property {
+            label: "Location",
+            value: location,
+        },
+        Property {
+            label: "Permissions",
+            value: permissions,
+        },
+    ]
+}
+
 /// Put a copy of an installed application's desktop file on the desktop. The
 /// copy is the user's own file, mode 0755, which is exactly what
 /// `trusted_shortcut` asks for: the trust comes from the system directory the
@@ -764,6 +1039,147 @@ mod tests {
         std::fs::write(dir.join("a.txt"), b"x").unwrap();
         assert_eq!(unique_name(&dir, "a.txt"), "a 2.txt");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "refurb-desktop-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn typing_a_new_name_replaces_the_old_base_name() {
+        let mut st = State::default();
+        st.begin_rename(0, "notes.txt".into());
+        for c in "budget".chars() {
+            st.rename_char(c);
+        }
+        assert_eq!(st.renaming.as_ref().unwrap().1, "budget.txt");
+        // A folder has no extension, so the whole name is replaced.
+        let mut st = State::default();
+        st.begin_rename(0, "Documents".into());
+        for c in "Docs2".chars() {
+            st.rename_char(c);
+        }
+        assert_eq!(st.renaming.as_ref().unwrap().1, "Docs2");
+    }
+
+    #[test]
+    fn backspace_clears_the_selection_before_deleting_characters() {
+        let mut st = State::default();
+        st.begin_rename(0, "notes.txt".into());
+        st.rename_backspace();
+        assert_eq!(st.renaming.as_ref().unwrap().1, ".txt");
+        // At the start of the name there is nothing left to delete, and the
+        // extension is never eaten by accident.
+        st.rename_backspace();
+        assert_eq!(st.renaming.as_ref().unwrap().1, ".txt");
+        st.rename_char('a');
+        assert_eq!(st.renaming.as_ref().unwrap().1, "a.txt");
+    }
+
+    #[test]
+    fn a_copied_file_is_pasted_next_to_the_original_without_overwriting() {
+        let base = scratch("copy");
+        let desktop = base.join("desktop");
+        std::fs::create_dir_all(&desktop).unwrap();
+        let file = base.join("notes.txt");
+        std::fs::write(&file, b"hello").unwrap();
+        let clip = Clipboard {
+            path: file.clone(),
+            name: "notes.txt".into(),
+            dir: false,
+            cut: false,
+        };
+        assert_eq!(paste_into(&desktop, &clip).unwrap(), "notes.txt");
+        // The second copy must not replace the first one.
+        assert_eq!(paste_into(&desktop, &clip).unwrap(), "notes 2.txt");
+        assert_eq!(
+            std::fs::read_to_string(desktop.join("notes.txt")).unwrap(),
+            "hello"
+        );
+        assert!(file.exists(), "a copy leaves the original where it was");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_cut_file_is_moved_once_and_then_the_clipboard_is_spent() {
+        let base = scratch("cut");
+        let desktop = base.join("desktop");
+        std::fs::create_dir_all(&desktop).unwrap();
+        let file = base.join("old.txt");
+        std::fs::write(&file, b"x").unwrap();
+        let clip = Clipboard {
+            path: file.clone(),
+            name: "old.txt".into(),
+            dir: false,
+            cut: true,
+        };
+        assert_eq!(paste_into(&desktop, &clip).unwrap(), "old.txt");
+        assert!(!file.exists(), "a move removes the original");
+        // Pasting the same cut twice would be a second move of a file that is
+        // no longer there: report it instead of duplicating anything.
+        assert!(paste_into(&desktop, &clip).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_folder_is_copied_with_its_contents() {
+        let base = scratch("folder");
+        let desktop = base.join("desktop");
+        std::fs::create_dir_all(&desktop).unwrap();
+        let folder = base.join("Photos");
+        std::fs::create_dir_all(folder.join("2024")).unwrap();
+        std::fs::write(folder.join("2024/a.jpg"), b"jpeg").unwrap();
+        let clip = Clipboard {
+            path: folder.clone(),
+            name: "Photos".into(),
+            dir: true,
+            cut: false,
+        };
+        assert_eq!(paste_into(&desktop, &clip).unwrap(), "Photos");
+        assert!(desktop.join("Photos/2024/a.jpg").is_file());
+        assert_eq!(paste_into(&desktop, &clip).unwrap(), "Photos 2");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn permanent_delete_only_touches_the_desktop_it_was_told_about() {
+        let base = scratch("delete");
+        let desktop = base.join("desktop");
+        std::fs::create_dir_all(&desktop).unwrap();
+        let inside = desktop.join("gone.txt");
+        std::fs::write(&inside, b"x").unwrap();
+        let icon = Icon {
+            name: "gone.txt".into(),
+            file: "gone.txt".into(),
+            path: inside.clone(),
+            kind: Kind::File,
+            app: None,
+            col: 0,
+            row: 0,
+        };
+        delete_in(&desktop, &icon).unwrap();
+        assert!(!inside.exists());
+        // A stale index pointing somewhere else must be refused.
+        let outside = base.join("keep.txt");
+        std::fs::write(&outside, b"x").unwrap();
+        let stranger = Icon {
+            path: outside.clone(),
+            file: "keep.txt".into(),
+            name: "keep.txt".into(),
+            kind: Kind::File,
+            app: None,
+            col: 0,
+            row: 0,
+        };
+        assert!(delete_in(&desktop, &stranger).is_err());
+        assert!(outside.exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

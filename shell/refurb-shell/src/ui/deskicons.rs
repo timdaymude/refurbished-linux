@@ -7,7 +7,7 @@
 //! and is handled (or ignored) by the session.
 
 use crate::desktop as desk;
-use crate::text::MEDIUM;
+use crate::text::{MEDIUM, SEMIBOLD};
 use crate::{icons, render, theme};
 
 use super::widgets::{self, Ctx};
@@ -138,6 +138,10 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
         draw_menu(cx, w, h, &menu);
     }
 
+    if let Some(dialog) = cx.st.desk.dialog.clone() {
+        draw_dialog(cx, w, h, &dialog);
+    }
+
     if let Some((text, _)) = &cx.st.desk.notice {
         let tw = cx.measure(text, theme::T_SMALL, MEDIUM);
         let width = (tw + 26.0).min(w - 40.0);
@@ -189,35 +193,58 @@ fn label_lines(cx: &mut Ctx, name: &str, width: f32, size: f32) -> Vec<String> {
     }
 }
 
+/// The desktop's right-click menu. `enabled` exists for Paste: the item stays
+/// in the menu where Windows users reach for it, and it is greyed out rather
+/// than silently doing nothing when the clipboard is empty.
 fn draw_menu(cx: &mut Ctx, w: f32, h: f32, menu: &desk::Menu) {
     // Any press that misses a row closes the menu; rows are registered after
     // this region and win over it.
     cx.hit(render::rect(0.0, 0.0, w, h), Action::DeskMenuClose);
 
-    let mut items: Vec<(String, icons::Glyph, Action)> = Vec::new();
+    // The file menu is the one Windows users look for: open, rename, cut,
+    // copy, paste, trash, delete and properties. Nothing here needs a second
+    // program running in the background; every item is one filesystem call.
+    let mut items: Vec<(String, icons::Glyph, Action, bool)> = Vec::new();
     if menu.icon.is_some() {
-        items.push(("Open".to_string(), icons::Glyph::ChevronRight, Action::DeskOpen));
-        items.push(("Rename…".to_string(), icons::Glyph::Doc, Action::DeskRename));
-        items.push(("Move to Trash".to_string(), icons::Glyph::Close, Action::DeskDelete));
+        items.push(("Open".to_string(), icons::Glyph::ChevronRight, Action::DeskOpen, true));
+        items.push(("Rename…".to_string(), icons::Glyph::Doc, Action::DeskRename, true));
+        items.push(("Cut".to_string(), icons::Glyph::Scissors, Action::DeskCut, true));
+        items.push(("Copy".to_string(), icons::Glyph::Clipboard, Action::DeskCopy, true));
+        items.push(("Move to Trash".to_string(), icons::Glyph::Close, Action::DeskDelete, true));
+        items.push((
+            "Delete Permanently".to_string(),
+            icons::Glyph::Minus,
+            Action::DeskDeleteForever,
+            true,
+        ));
+        items.push(("Properties".to_string(), icons::Glyph::Gear, Action::DeskProperties, true));
     } else {
-        items.push(("New Folder".to_string(), icons::Glyph::Folder, Action::DeskNewFolder));
+        items.push(("New Folder".to_string(), icons::Glyph::Folder, Action::DeskNewFolder, true));
         items.push((
             "New Text Document".to_string(),
             icons::Glyph::Doc,
             Action::DeskNewText,
+            true,
+        ));
+        items.push((
+            "Paste".to_string(),
+            icons::Glyph::Clipboard,
+            Action::DeskPaste,
+            cx.st.desk.clipboard.is_some(),
         ));
         items.push((
             "Add Application Shortcut".to_string(),
             icons::Glyph::Plus,
             Action::DeskMenuShortcuts,
+            true,
         ));
-        items.push(("Refresh".to_string(), icons::Glyph::Refresh, Action::DeskRefresh));
+        items.push(("Refresh".to_string(), icons::Glyph::Refresh, Action::DeskRefresh, true));
     }
 
     let row_h = 32.0;
     let pad = 6.0;
-    let mut width = 190.0f32;
-    for (label, _, _) in &items {
+    let mut width = 200.0f32;
+    for (label, _, _, _) in &items {
         width = width.max(cx.measure(label, theme::T_SMALL, MEDIUM) + 62.0);
     }
     let width = width.min(w - 16.0);
@@ -228,22 +255,29 @@ fn draw_menu(cx: &mut Ctx, w: f32, h: f32, menu: &desk::Menu) {
     widgets::panel(cx, card);
     cx.hit(card, Action::Nothing);
 
-    for (i, (label, glyph, action)) in items.iter().enumerate() {
+    for (i, (label, glyph, action, enabled)) in items.iter().enumerate() {
         let row = render::rect(
             card.x() + pad,
             card.y() + pad + i as f32 * row_h,
             card.width() - pad * 2.0,
             row_h - 2.0,
         );
-        let hot = cx.hot(row);
+        let hot = *enabled && cx.hot(row);
         if hot {
             render::round(cx.pm, row, theme::RADIUS_SM, theme::accent_soft());
         }
+        let ink = if !*enabled {
+            theme::ink_faint()
+        } else if hot {
+            theme::accent_deep()
+        } else {
+            theme::ink_soft()
+        };
         icons::draw(
             cx.pm,
             *glyph,
             render::rect(row.x() + 9.0, row.y() + 8.0, 15.0, 15.0),
-            if hot { theme::accent_deep() } else { theme::ink_soft() },
+            ink,
             1.9,
         );
         let shown = cx.ellip(label, theme::T_SMALL, MEDIUM, row.width() - 42.0);
@@ -254,8 +288,135 @@ fn draw_menu(cx: &mut Ctx, w: f32, h: f32, menu: &desk::Menu) {
             &shown,
             theme::T_SMALL,
             MEDIUM,
-            theme::ink(),
+            if *enabled { theme::ink() } else { theme::ink_faint() },
         );
-        cx.hit(row, action.clone());
+        cx.hit(row, if *enabled { action.clone() } else { Action::Nothing });
+    }
+}
+
+/// The properties and "delete permanently?" cards.
+///
+/// They are drawn on the desktop surface, not in a keyboard-grabbing layer: the
+/// answer is a click, so nothing here can take typing away from an application.
+/// Cancel is the default button on the delete card.
+fn draw_dialog(cx: &mut Ctx, w: f32, h: f32, dialog: &desk::Dialog) {
+    render::fill(cx.pm, render::rect(0.0, 0.0, w, h), theme::scrim());
+    // A press outside the card closes it; the card and its buttons are
+    // registered afterwards and win over this region.
+    cx.hit(render::rect(0.0, 0.0, w, h), Action::DeskDialogClose);
+
+    let card_w = 460.0f32.min(w - 40.0);
+    let pad = 22.0;
+    let title_h = 30.0;
+    let mut rows: Vec<(String, String)> = Vec::new();
+    let mut confirm = false;
+    let mut title = String::new();
+    match dialog {
+        desk::Dialog::ConfirmDelete { icon } => {
+            title = "Delete permanently?".to_string();
+            let name = cx
+                .st
+                .desk
+                .icons
+                .get(*icon)
+                .map(|icon| icon.name.clone())
+                .unwrap_or_default();
+            rows.push((String::new(), format!("“{name}” will be removed for good.")));
+            rows.push((String::new(), "This cannot be undone.".to_string()));
+            confirm = true;
+        }
+        desk::Dialog::Properties { icon } => {
+            title = "Properties".to_string();
+            if let Some(icon) = cx.st.desk.icons.get(*icon) {
+                for property in desk::properties(icon) {
+                    rows.push((property.label.to_string(), property.value));
+                }
+            }
+        }
+    }
+    let row_h = 22.0;
+    let body_h = if confirm { 44.0 } else { rows.len() as f32 * row_h };
+    let card_h = pad + title_h + body_h + 22.0 + 32.0 + pad;
+    let card = render::rect(
+        ((w - card_w) / 2.0).max(10.0),
+        ((h - card_h) / 2.0).max(theme::BAR_H + 10.0),
+        card_w,
+        card_h,
+    );
+    widgets::panel(cx, card);
+    cx.hit(card, Action::Nothing);
+    let left = card.x() + pad;
+    cx.t(
+        left,
+        card.y() + 14.0,
+        title_h,
+        &title,
+        theme::T_TITLE,
+        SEMIBOLD,
+        theme::ink(),
+    );
+
+    if confirm {
+        for (n, (_, line)) in rows.iter().enumerate() {
+            let shown = cx.ellip(line, theme::T_BODY, MEDIUM, card_w - pad * 2.0);
+            cx.t(
+                left,
+                card.y() + pad + title_h + n as f32 * 20.0,
+                20.0,
+                &shown,
+                theme::T_BODY,
+                MEDIUM,
+                theme::ink_soft(),
+            );
+        }
+    } else {
+        for (n, (label, value)) in rows.iter().enumerate() {
+            let y = card.y() + pad + title_h + n as f32 * row_h;
+            cx.t(
+                left,
+                y,
+                row_h,
+                label,
+                theme::T_BODY,
+                MEDIUM,
+                theme::ink_soft(),
+            );
+            let shown = cx.ellip(value, theme::T_BODY, MEDIUM, card_w - pad * 2.0 - 104.0);
+            cx.t(
+                left + 104.0,
+                y,
+                row_h,
+                &shown,
+                theme::T_BODY,
+                MEDIUM,
+                theme::ink(),
+            );
+        }
+    }
+
+    let bh = 32.0;
+    let by = card.bottom() - pad - bh;
+    if confirm {
+        let delete_w = 168.0;
+        let delete = render::rect(card.right() - pad - delete_w, by, delete_w, bh);
+        widgets::button(
+            cx,
+            delete,
+            "Delete permanently",
+            widgets::Style::Danger,
+            Action::DeskDeleteConfirm,
+        );
+        let cancel_w = 96.0;
+        let cancel = render::rect(delete.x() - 10.0 - cancel_w, by, cancel_w, bh);
+        widgets::button(
+            cx,
+            cancel,
+            "Cancel",
+            widgets::Style::Secondary,
+            Action::DeskDialogClose,
+        );
+    } else {
+        let close = render::rect(card.right() - pad - 96.0, by, 96.0, bh);
+        widgets::button(cx, close, "Close", widgets::Style::Primary, Action::DeskDialogClose);
     }
 }

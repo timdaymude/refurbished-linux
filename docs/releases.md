@@ -28,6 +28,7 @@ full per-release report.
 | 0.3.0-r17.2 USB boot: the medium is found by four routes, and the UEFI initrd handover works **(prerelease)** | 1,272,578,048 | `44f8bdf7e5f90349f5ff47a55c1a0b8c8e72243a408e65ae27bc0694c803159e` | `v0.3.0-r17.2` — `reawakening-os-0.3.0-r17.2-amd64.iso` | none (release is the copy) |
 | 0.3.0-r18 automatic security updates, centred taskbar, forgiving snapping, Right Alt as Super, Desktop Preferences hidden **(prerelease)** | 1,293,287,424 | `7139cec308dc7a9f2294fed932cc55bf11917573efcb102e019423bb41954bd0` | `v0.3.0-r18` — `reawakening-os-0.3.0-r18-amd64.iso` | none (release is the copy) |
 | 0.3.0-r18.1 Craig regressions: stable centred taskbar, five-second notifications, Bluetooth repair, WirePlumber audio, unattended updates, 12-hour clock, archive menu, Text Editor **(prerelease)** | 1,317,634,048 | `8c982096f7e146857dfa6d7d17bb270bec93977bb3c15f8358e32bfd18f7a32a` | `v0.3.0-r18.1` — `reawakening-os-0.3.0-r18.1-amd64.iso` | none (release is the copy) |
+| 0.3.0-r18.2 the keyboard is held only while renaming, rename replaces the old name, the taskbar never left-aligns, per-application icons, desktop cut/copy/paste/trash/delete/properties, a launcher that always paints **(prerelease)** | 1,335,623,680 | `86dbfe8ccc4b22bb35285b5c236b4d340a3870265ac7d7a9fbf1e6e90a7e72e7` | `v0.3.0-r18.2` — `reawakening-os-0.3.0-r18.2-amd64.iso` | none (release is the copy) |
 
 ## Naming
 
@@ -41,6 +42,18 @@ applies to new images only.
 
 ## How each one was verified
 
+- **r18.2**: published as a prerelease with the ISO and its `.sha256` report.
+  Verified from the shipped image in QEMU (BIOS optical boot, 2 GB): the
+  desktop-rename fault driven end to end (a New Text Document renamed by typing,
+  then a click into PCManFM and its Rename dialog accepting text, with the
+  desktop rename committed as the keyboard left it), typing in Terminal after
+  launching it from the launcher and after the hidden desktop rename, the
+  centred taskbar with several applications open and their own icons, and the
+  desktop menu's Copy/Paste/Properties/Delete Permanently/Move to Trash.
+  `cargo test` 73 passed; `check-config.sh` all passed with a new r18.2 group
+  that fails if the timed downgrade or the on-demand state returns. Not proven:
+  Craig's own keyboard, a second display, Bluetooth hardware, Jellyfin through
+  Brave — see `round-18-2.md`.
 - **r18.1**: published as a prerelease with the ISO and its `.sha256` report.
   Verified from the shipped image in QEMU (BIOS optical boot): the centred
   taskbar with a running application, the launcher, a client-requested "never

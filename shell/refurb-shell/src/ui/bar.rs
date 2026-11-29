@@ -159,14 +159,9 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
     // opened, which is exactly the behaviour the owner reported. One icon per
     // application also means a second Brave window focuses the same icon
     // instead of adding a duplicate.
-    let group_left = 4.0;
-    let icon_w = 34.0;
-    let icon_gap = 4.0;
-    let launcher_w = 33.0;
-    let space = (right - group_left - 6.0).max(0.0);
-    let mut left = group_left;
+    let mut left = MARGIN;
 
-    if space > 60.0 {
+    if right - MARGIN - 6.0 > 60.0 {
         // Pinned applications keep their place whether or not they are running;
         // the tint and the pip are the running state.
         let pinned: Vec<(usize, bool, bool)> = cx
@@ -211,13 +206,12 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
             if pinned_window {
                 continue;
             }
-            // Windows without an app_id (some X11 clients) still get their own
-            // icon instead of disappearing from the bar.
-            let key = if toplevel.app_id.trim().is_empty() {
-                format!("title:{}", toplevel.title.to_lowercase())
-            } else {
-                toplevel.app_id.trim().to_lowercase()
-            };
+            // Group by the application, not by the string the protocol happened
+            // to carry: an X11 window can report a class that is not the id the
+            // Wayland window uses, and two windows of one program have to share
+            // an icon. Windows without an app_id keep a title key so they still
+            // get an icon instead of disappearing from the bar.
+            let key = app_key(cx, toplevel);
             if let Some(group) = groups.iter_mut().find(|group| group.0 == key) {
                 group.1.push(index);
                 if toplevel.active {
@@ -229,29 +223,14 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
             }
         }
 
-        // Measure the whole group before drawing any of it: centring needs the
-        // total width. Icons that cannot fit are dropped from the end rather
-        // than pushing the launcher off the screen.
-        let room = if space > launcher_w {
-            ((space - launcher_w) / (icon_w + icon_gap)).floor() as usize
-        } else {
-            0
-        };
-        let slots = pinned.len() + groups.len();
-        let shown = slots.min(room);
-        let total = launcher_w + shown as f32 * (icon_w + icon_gap);
-        // Windows centres the group on the screen, not in the space left of
-        // the tray. Centring inside `space` put it about half a tray-width to
-        // the left of true centre. If the group would reach the status cluster
-        // it slides left just far enough to keep the two apart.
-        let offset = match cx.st.taskbar_align {
-            prefs::Taskbar::Center => {
-                let ideal = (w - total) / 2.0 - group_left;
-                ideal.clamp(0.0, (space - total).max(0.0))
-            }
-            prefs::Taskbar::Left => 0.0,
-        };
-        left = group_left + offset;
+        // Windows centres the group on the screen and grows it both ways, so the
+        // tray never pulls it off-centre. How many icons fit is therefore set by
+        // the room on *both* sides of the centre; an icon that does not fit is
+        // dropped from the end instead of pushing the group into left alignment,
+        // which is the drift the owner reported. `layout` is pure, and testable.
+        let measured = layout(w, right, pinned.len(), groups.len(), cx.st.taskbar_align);
+        let shown = measured.shown;
+        left = measured.left;
 
         // The brand mark is the one application launcher. A second
         // "Applications" button sat next to it and opened the same menu, which
@@ -264,7 +243,7 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
             theme::card(),
             2.2,
         );
-        cx.hit(render::rect(left, 0.0, launcher_w, h), Action::LauncherOpen);
+        cx.hit(render::rect(left, 0.0, LAUNCHER_W, h), Action::LauncherOpen);
         left = chip.right() + 12.0;
 
         let mut slots_left = shown;
@@ -273,7 +252,7 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
                 break;
             }
             slots_left -= 1;
-            let r = render::rect(left, 4.0, icon_w, h - 8.0);
+            let r = render::rect(left, 4.0, ICON_W, h - 8.0);
             if *active {
                 render::round(cx.pm, r, theme::RADIUS_SM, theme::accent_soft());
             } else if cx.hot(r) {
@@ -296,21 +275,21 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
                 running_pip(cx, r, *active);
             }
             cx.hit(r, Action::LaunchPinned(*index));
-            left = r.right() + icon_gap;
+            left = r.right() + ICON_GAP;
         }
 
-        for (app_id, windows, active) in &groups {
+        for (_key, windows, active) in &groups {
             if slots_left == 0 {
                 break;
             }
             slots_left -= 1;
-            let r = render::rect(left, 4.0, icon_w, h - 8.0);
+            let r = render::rect(left, 4.0, ICON_W, h - 8.0);
             if active.is_some() {
                 render::round(cx.pm, r, theme::RADIUS_SM, theme::accent_soft());
             } else if cx.hot(r) {
                 render::round(cx.pm, r, theme::RADIUS_SM, theme::line_soft());
             }
-            let glyph = glyph_for_app_id(cx, app_id);
+            let glyph = group_glyph(cx, windows);
             cx.glyph(
                 glyph,
                 render::rect(r.x() + 9.0, r.y() + 6.0, 16.0, 16.0),
@@ -324,7 +303,7 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
             running_pip(cx, r, active.is_some());
             let target = (*active).unwrap_or(windows[0]);
             cx.hit(r, Action::ActivateToplevel(target));
-            left = r.right() + icon_gap;
+            left = r.right() + ICON_GAP;
         }
     }
 
@@ -354,32 +333,137 @@ fn running_pip(cx: &mut Ctx, tile: tiny_skia::Rect, active: bool) {
     );
 }
 
-/// A running window's icon. Pinned applications have a catalogue entry to read
-/// it from; anything else is matched by its app_id, so a second copy of an
-/// application looks the same as the first.
-fn glyph_for_app_id(cx: &Ctx, app_id: &str) -> icons::Glyph {
-    let id = app_id.trim().to_lowercase();
-    if let Some(app) = cx
-        .st
-        .apps
-        .iter()
-        .find(|app| apps::matches_toplevel(app, &id))
-    {
-        return super::glyph_for(app);
+/// The key a group of windows is filed under. Two windows of one application
+/// must land in the same group even when one is XWayland and the other is not.
+fn app_key(cx: &Ctx, toplevel: &super::Toplevel) -> String {
+    let id = toplevel.app_id.trim();
+    if id.is_empty() {
+        return format!("title:{}", toplevel.title.to_lowercase());
     }
-    if id.contains("brave") || id.contains("chromium") || id.contains("firefox") {
-        icons::Glyph::Globe
-    } else if id.contains("foot") || id.contains("terminal") || id.contains("konsole") {
-        icons::Glyph::Terminal
-    } else if id.contains("pcmanfm") || id.contains("file") || id.contains("nautilus") {
-        icons::Glyph::Folder
-    } else if id.contains("mousepad") || id.contains("editor") {
-        icons::Glyph::Doc
-    } else if id.contains("jellyfin") {
-        icons::Glyph::Display
-    } else if id.contains("settings") || id.contains("control") {
-        icons::Glyph::Gear
+    match cx.st.apps.iter().find(|app| apps::matches_toplevel(app, id)) {
+        Some(app) => format!("app:{}", app.id.to_lowercase()),
+        None => format!("id:{}", id.to_lowercase()),
+    }
+}
+
+/// A running group's icon, read from the window's own application.
+fn group_glyph(cx: &Ctx, windows: &[usize]) -> icons::Glyph {
+    let Some(toplevel) = windows.first().and_then(|i| cx.st.toplevels.get(*i)) else {
+        return icons::Glyph::Grid;
+    };
+    super::glyph_for_window(&cx.st.apps, &toplevel.app_id, &toplevel.title)
+}
+
+/// Bar geometry, in one place so the taskbar can be tested without a screen.
+///
+/// The group is the launcher plus one icon per pinned and running application.
+/// `MARGIN` is the inset from the screen edge on the left; `tray_left` is where
+/// the clock, battery and indicators begin on the right.
+pub const LAUNCHER_W: f32 = 33.0;
+pub const ICON_W: f32 = 34.0;
+pub const ICON_GAP: f32 = 4.0;
+pub const MARGIN: f32 = 4.0;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroupLayout {
+    /// Where the launcher's hit region starts.
+    pub left: f32,
+    /// Width of the launcher plus the icons that are shown.
+    pub total: f32,
+    /// How many icons (pinned first, then running) are on the bar.
+    pub shown: usize,
+}
+
+pub fn layout(
+    w: f32,
+    tray_left: f32,
+    pinned: usize,
+    running: usize,
+    align: prefs::Taskbar,
+) -> GroupLayout {
+    let slots = pinned + running;
+    // The centred group may not reach the tray: it extends (total/2) either
+    // way from the middle of the screen, so the room on the right side is what
+    // limits it. On the left this is symmetric by construction.
+    let centred_room = (2.0 * (tray_left - 6.0 - w / 2.0)).clamp(0.0, w - 2.0 * MARGIN);
+    let left_room = (tray_left - 6.0 - MARGIN).max(0.0);
+    let room = match align {
+        prefs::Taskbar::Center => icon_room(centred_room),
+        prefs::Taskbar::Left => icon_room(left_room),
+    };
+    let shown = slots.min(room);
+    let total = LAUNCHER_W + shown as f32 * (ICON_W + ICON_GAP);
+    let left = match align {
+        prefs::Taskbar::Center => ((w - total) / 2.0).max(MARGIN),
+        prefs::Taskbar::Left => MARGIN,
+    };
+    GroupLayout { left, total, shown }
+}
+
+fn icon_room(max_total: f32) -> usize {
+    if max_total <= LAUNCHER_W {
+        0
     } else {
-        icons::Glyph::Apps
+        ((max_total - LAUNCHER_W) / (ICON_W + ICON_GAP)).floor() as usize
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const W: f32 = 1280.0;
+    const TRAY: f32 = 1073.0;
+
+    fn centre(l: &GroupLayout) -> f32 {
+        l.left + l.total / 2.0
+    }
+
+    #[test]
+    fn the_group_stays_centred_as_applications_open() {
+        for running in 0..=8 {
+            let l = layout(W, TRAY, 2, running, prefs::Taskbar::Center);
+            assert_eq!(l.shown, 2 + running);
+            assert!(
+                (centre(&l) - W / 2.0).abs() < 0.01,
+                "group centre {} with {running} running",
+                centre(&l)
+            );
+            assert!(l.left >= MARGIN);
+            // The group never reaches the status cluster.
+            assert!(l.left + l.total <= TRAY - 6.0);
+        }
+    }
+
+    #[test]
+    fn too_many_applications_drop_icons_instead_of_moving_left() {
+        let l = layout(W, TRAY, 2, 40, prefs::Taskbar::Center);
+        assert!(l.shown < 42);
+        assert!(l.left > MARGIN, "the group slid to the left edge");
+        assert!((centre(&l) - W / 2.0).abs() < 0.01);
+        assert!(l.left + l.total <= TRAY - 6.0);
+    }
+
+    #[test]
+    fn the_left_setting_starts_at_the_edge() {
+        let l = layout(W, TRAY, 2, 3, prefs::Taskbar::Left);
+        assert_eq!(l.left, MARGIN);
+        assert_eq!(l.shown, 5);
+    }
+
+    #[test]
+    fn a_small_screen_still_centres_the_group() {
+        for w in [1024.0, 1366.0, 1920.0] {
+            let l = layout(w, w - 207.0, 2, 4, prefs::Taskbar::Center);
+            assert!((centre(&l) - w / 2.0).abs() < 0.01, "w={w}");
+            assert!(l.left + l.total <= w - 207.0 - 6.0, "w={w}");
+        }
+    }
+
+    #[test]
+    fn nothing_running_is_just_the_launcher_and_the_pins() {
+        let l = layout(W, TRAY, 2, 0, prefs::Taskbar::Center);
+        assert_eq!(l.total, LAUNCHER_W + 2.0 * (ICON_W + ICON_GAP));
+        assert_eq!(l.shown, 2);
     }
 }

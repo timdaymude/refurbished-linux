@@ -44,10 +44,18 @@ pub enum Glyph {
     Dot,
     Mic,
     Store,
+    /// A media player: a play triangle inside a screen.
+    Play,
+    /// A box with a lid: the archive manager.
+    Archive,
+    /// Two blades and two handles: cut.
+    Scissors,
+    /// A board with its clip: copy and paste.
+    Clipboard,
 }
 
 impl Glyph {
-    pub const ALL: [Glyph; 34] = [
+    pub const ALL: [Glyph; 38] = [
         Glyph::Brand,
         Glyph::Grid,
         Glyph::Search,
@@ -82,6 +90,10 @@ impl Glyph {
         Glyph::Doc,
         Glyph::Mic,
         Glyph::Store,
+        Glyph::Play,
+        Glyph::Archive,
+        Glyph::Scissors,
+        Glyph::Clipboard,
     ];
 
     pub fn name(self) -> &'static str {
@@ -120,6 +132,10 @@ impl Glyph {
             Glyph::Dot => "dot",
             Glyph::Mic => "microphone",
             Glyph::Store => "store",
+            Glyph::Play => "play",
+            Glyph::Archive => "archive",
+            Glyph::Scissors => "scissors",
+            Glyph::Clipboard => "clipboard",
         }
     }
 }
@@ -478,6 +494,52 @@ pub fn draw(pm: &mut Pixmap, g: Glyph, r: tiny_skia::Rect, color: Color, stroke:
         }
         Glyph::Dot => {
             circle(pm, x(12.0), y(12.0), 3.4 * s, color);
+        }
+        Glyph::Play => {
+            // A screen with a play triangle in it: a media player, which is
+            // what a video player should look like in the taskbar.
+            round_stroke(pm, sub(2.6, 4.4, 18.8, 15.2), 2.4 * s, color, sw * 0.85);
+            let mut pb = PathBuilder::new();
+            pb.move_to(x(10.2), y(8.4));
+            pb.line_to(x(16.4), y(12.0));
+            pb.line_to(x(10.2), y(15.6));
+            pb.close();
+            brush(pm, pb.finish(), color);
+        }
+        Glyph::Archive => {
+            // A box with a lid and a handle: an archive, not a folder.
+            round_stroke(pm, sub(3.4, 9.0, 17.2, 11.4), 2.0 * s, color, sw * 0.85);
+            scissors(pm, poly(&[(x(2.6), y(9.0)), (x(21.4), y(9.0))], false), color, sw);
+            scissors(pm, poly(&[(x(8.2), y(6.2)), (x(15.8), y(6.2))], false), color, sw * 0.8);
+            scissors(pm, poly(&[(x(12.0), y(2.8)), (x(12.0), y(6.2))], false), color, sw * 0.8);
+        }
+        Glyph::Scissors => {
+            circle_stroke(pm, x(7.0), y(17.6), 2.6 * s, color, sw * 0.85);
+            circle_stroke(pm, x(17.0), y(17.6), 2.6 * s, color, sw * 0.85);
+            scissors(
+                pm,
+                poly(&[(x(8.6), y(15.8)), (x(18.4), y(4.2))], false),
+                color,
+                sw * 0.85,
+            );
+            scissors(
+                pm,
+                poly(&[(x(15.4), y(15.8)), (x(5.6), y(4.2))], false),
+                color,
+                sw * 0.85,
+            );
+        }
+        Glyph::Clipboard => {
+            round_stroke(pm, sub(4.6, 4.0, 14.8, 17.4), 2.2 * s, color, sw * 0.85);
+            round(pm, sub(8.4, 2.0, 7.2, 4.6), 1.6 * s, color);
+            for line in [(9.6, 16.0), (13.0, 16.0), (16.4, 14.4)] {
+                scissors(
+                    pm,
+                    poly(&[(x(8.0), y(line.0)), (x(line.1), y(line.0))], false),
+                    color,
+                    sw * 0.7,
+                );
+            }
         }
         Glyph::Mic => {
             // Capsule, cradle and stand: the shape that says "microphone" in

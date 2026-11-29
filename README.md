@@ -4,7 +4,7 @@
 
 A small, quick, browser-first operating system for computers that modern systems
 have left behind: dual-core, 2 GB of RAM, an old integrated GPU, a spinning disk.
-Version **0.3.0** (release r18.1, test image) — dark by default, with a bootable ISO that
+Version **0.3.0** (release r18.2, test image) — dark by default, with a bootable ISO that
 installs with the Calamares graphical installer and ships the Reawakening
 wallpapers.
 
@@ -41,6 +41,43 @@ icons, its own font, its own interaction model — running on top of the tiny
 ## Status: read this before trusting anything
 
 **Verified**
+
+- `reawakening-os-0.3.0-r18.2-amd64.iso` builds end to end and is
+  **1,335,623,680 bytes** with SHA256
+  (`86dbfe8ccc4b22bb35285b5c236b4d340a3870265ac7d7a9fbf1e6e90a7e72e7`). r18.2 is
+  the corrective round after Craig's second session with r18.1, and it fixes the
+  worst of it: **the keyboard no longer dies**. The cause was ours — a desktop
+  icon's inline rename held an *exclusive* keyboard grab on the wallpaper layer
+  surface, so every keystroke went to an invisible text field behind whatever
+  window was in front. That is why clicking Brave's address bar did not restore
+  typing and why PCManFM's Rename dialog refused text; closing windows only
+  helped because a desktop rescan cleared the rename. The grab is now held for
+  exactly as long as a name is being typed and released when the keyboard moves
+  to a window (`wl_keyboard::leave`), when the pointer presses elsewhere, or
+  when the rename ends — with no timer, because a field that stops accepting
+  text after a pause is the same bug again. Closing a shell panel hands the
+  keyboard back to the active window (and keeps its hands off when it closed
+  because an application was launched). A panel whose first frame could not be
+  allocated — a full-screen buffer is a real request on a 2 GB session — used to
+  stay invisible while still holding the keyboard, so typing vanished into a
+  panel nobody could see; the shell now retries such a surface every second, so
+  the panel it opened is always the panel on screen. Typing a name now **replaces the old
+  name and keeps the extension** (`notes.txt` → `budget.txt`). The **taskbar
+  group can no longer be pushed to left alignment**: it is one centred group
+  that drops icons rather than sliding, while Center/Left remains a saved
+  setting. Every application draws **its own icon** — launcher and taskbar share
+  one lookup that also matches `StartupWMClass`, which is why foot, Mousepad,
+  xarchiver and Jellyfin had all shown the same four-square placeholder.
+  Right-clicking a desktop file now offers **Open, Rename, Cut, Copy, Paste,
+  Move to Trash, Delete Permanently (with a confirmation card) and Properties**,
+  with a one-file clipboard and `notes 2.txt` collision handling. Verified from
+  the shipped ISO in QEMU: the rename fault driven end to end, typing in
+  Terminal after using the launcher and after a hidden desktop rename, the
+  centred taskbar with several applications and their own icons, the desktop
+  file menu with copy/paste/properties/delete/move-to-trash, and PCManFM's
+  Rename dialog. `cargo test` 73 passed; `check-config.sh` all passed with the
+  new r18.2 group. Not proven: Craig's own keyboard, a second display, Bluetooth
+  hardware, Jellyfin through Brave — see `docs/round-18-2.md`.
 
 - `reawakening-os-0.3.0-r18.1-amd64.iso` builds end to end and is
   **1,317,634,048 bytes** with SHA256

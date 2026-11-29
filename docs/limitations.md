@@ -3,6 +3,38 @@
 This is the list you should read before believing a claim about Reawakening
 OS. It is ordered by how much it could hurt.
 
+## Round 18.2: the keyboard, and what is left
+
+- **The keyboard fault is fixed where it was found, and still needs Craig.**
+  It was reproduced in the emulator on the r18.1 ISO and it is gone on the r18.2
+  ISO — the desktop's rename no longer holds the keyboard after the keyboard
+  moves to a window. It is a compositor/protocol bug, not a hardware one, so the
+  fix should hold on the Chromebook, but the owner's own machine is the test
+  that counts. If it ever happens again, the shell logs
+  `desktop keyboard interactivity: Held/Off` to its own log; a `Held` that never
+  becomes `Off` is the thing to send.
+- **`Super + Space` was verified once, not repeatedly.** It opens the launcher
+  when Super is genuinely held down (seen from a cold session). Repeating the
+  chord through QEMU's synthetic keyboard was unreliable — the modifier was
+  dropped and the space reached the page — which is a limit of the test harness,
+  not of labwc (the binding and keymap are r18.1's and unchanged). What the
+  round *did* find through this is real, and is fixed: a panel whose first
+  buffer could not be allocated used to hold the keyboard while showing nothing.
+  If typing ever disappears again with no window to show for it, that is the
+  shape of the fault to look for first.
+- **A second display, Bluetooth hardware, Jellyfin through Brave and a real
+  security patch** are still untested for the same reasons as in r18.1: no
+  hardware, no server, and no patch on the day.
+- **Desktop file management is one file at a time.** Cut/Copy act on a single
+  icon (the last one selected); there is no multi-select rectangle on the
+  desktop. Paste never overwrites and refuses to paste a folder into itself.
+- **Permanent Delete can only reach `~/Desktop`.** That is deliberate: the
+  desktop is not a general file manager, and Files still has its own delete.
+- **A desktop rename is committed, not cancelled, when another window takes the
+  keyboard.** That is the safe choice (the typed name is rarely meant to be
+  thrown away), but it differs from a modal dialog that would refuse to lose
+  focus.
+
 ## Round 18.1: the fixes that still need the laptop
 
 - **Bluetooth reconnection is configuration-verified only.** The BlueZ policy

@@ -199,6 +199,29 @@ enum Msg {
     AppsChanged,
 }
 
+/// How the desktop's wallpaper surface is holding the keyboard.
+///
+/// The desktop needs the keyboard for exactly one thing: typing the new name of
+/// an icon. It used to ask for it exclusively and keep it until Enter or Escape,
+/// so a click into another window left every keystroke going to a text field
+/// hidden behind that window — the owner's "the keyboard stopped working" in
+/// Brave and in the file manager's rename dialog.
+///
+/// The rule now is: the wallpaper holds the keyboard for exactly as long as a
+/// name is being typed on it, and it gives it back the moment the compositor
+/// says the keyboard has moved (`wl_keyboard::leave`), the pointer presses
+/// outside the field, or the rename ends. No timer changes the state under the
+/// user: a field that stops accepting text 1.5 s after it opens is the same
+/// bug in a different disguise, and on a 2 GB machine it is easy to hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeskKeys {
+    /// The desktop takes no keyboard at all.
+    Off,
+    /// Exclusive while a desktop name is being typed. Released by leave, by a
+    /// press outside the field, or when the rename ends — never by a clock.
+    Held,
+}
+
 pub struct Session {
     conn: Connection,
     qh: QueueHandle<Session>,
@@ -276,8 +299,17 @@ pub struct Session {
     quick_card_height: u32,
     /// Whether the power confirmation currently holds the keyboard focus.
     dialog_keys: bool,
-    /// Whether the desktop holds the keyboard because an icon is being renamed.
-    desk_keys: bool,
+    /// How the desktop is holding the keyboard, if at all. See `DeskKeys`.
+    desk_keys: DeskKeys,
+    /// Whether one of the shell's own panels (launcher, quick settings, power
+    /// confirmation) currently has an exclusive keyboard grab. Used to notice
+    /// the moment it ends, so the keyboard can be handed back explicitly.
+    panel_keys: bool,
+    /// An application was just started from one of the shell's panels. The
+    /// window it opens takes the keyboard by itself, so the panel-close focus
+    /// hand-back must keep its hands off or it steals the verdict while the
+    /// program is still starting.
+    launching: bool,
     /// True between a left press and its release: desktop icons are dragged
     /// only while the button is down.
     pointer_down: bool,
@@ -422,7 +454,9 @@ pub fn run() -> Result<(), String> {
         quick_keys: false,
         quick_card_height: 0,
         dialog_keys: false,
-        desk_keys: false,
+                    desk_keys: DeskKeys::Off,
+        panel_keys: false,
+        launching: false,
         pointer_down: false,
         dictation: None,
         last_dictation: now - Duration::from_secs(5),
@@ -783,20 +817,28 @@ impl Session {
         // An icon can only be renamed if the keyboard reaches the desktop. The
         // wallpaper layer normally takes no keyboard at all, so renaming is the
         // one moment it asks for it, and it gives it back straight afterwards.
-        let desk_keys = self.app.st.desk.renaming.is_some();
-        if desk_keys != self.desk_keys {
-            if let Some(idx) = self.entry_index(Surface::Desktop) {
-                if let Role::Layer(surface) = &self.surfaces[idx].role {
-                    surface.set_keyboard_interactivity(if desk_keys {
-                        zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive
-                    } else {
-                        zwlr_layer_surface_v1::KeyboardInteractivity::None
-                    });
-                    self.surfaces[idx].wl.commit();
-                }
+        if self.app.st.desk.renaming.is_some() {
+            if self.desk_keys == DeskKeys::Off {
+                self.set_desk_keyboard(DeskKeys::Held);
             }
-            self.desk_keys = desk_keys;
+        } else if self.desk_keys != DeskKeys::Off {
+            self.set_desk_keyboard(DeskKeys::Off);
         }
+
+        // A panel that took the keyboard exclusively hands it back when it
+        // closes. labwc does not always re-focus the window it came from (the
+        // seat's focus is cleared when the layer surface is destroyed), which
+        // is half of the owner's report: the application still looked focused,
+        // clicking it changed nothing, and typing went nowhere. Asking for the
+        // active window explicitly is one request and always works.
+        let panel_keys = self.app.st.launcher_open
+            || self.app.st.quick_open
+            || self.app.st.confirm.is_some();
+        if self.panel_keys && !panel_keys && !self.launching {
+            self.refocus_active_toplevel();
+        }
+        self.launching = false;
+        self.panel_keys = panel_keys;
 
         for kind in [WindowKind::Settings] {
             let id = surface_for(kind);
@@ -808,6 +850,69 @@ impl Session {
                 self.close_surface(id);
             }
         }
+    }
+
+    /// Give the desktop's wallpaper surface the keyboard while a name is being
+    /// typed on it, and take it away afterwards.
+    ///
+    /// `Held` is exclusive: the first character has to land in the field even
+    /// though no click has happened since it appeared. It is given back by
+    /// `wl_keyboard::leave` (the compositor sends that whenever a window takes
+    /// the keyboard), by a press outside the field, or when the rename ends — so
+    /// it cannot outlive the field, which is what went wrong in r18.1. See
+    /// docs/round-18-2.md.
+    fn set_desk_keyboard(&mut self, mode: DeskKeys) {
+        if mode == self.desk_keys {
+            return;
+        }
+        let interactivity = match mode {
+            DeskKeys::Off => zwlr_layer_surface_v1::KeyboardInteractivity::None,
+            DeskKeys::Held => zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+        };
+        if let Some(idx) = self.entry_index(Surface::Desktop) {
+            if let Role::Layer(surface) = &self.surfaces[idx].role {
+                surface.set_keyboard_interactivity(interactivity);
+                self.surfaces[idx].wl.commit();
+            }
+        }
+        self.desk_keys = mode;
+        self.note(format!("desktop keyboard interactivity: {mode:?}"));
+    }
+
+    /// Ask the compositor to focus the window it considers active. Used when a
+    /// panel that held an exclusive keyboard grab goes away: the keyboard must
+    /// not be left pointing at a surface that no longer exists.
+    fn refocus_active_toplevel(&mut self) {
+        let Some(seat) = self.seat.as_ref() else {
+            return;
+        };
+        if self.app.st.desk.renaming.is_some() {
+            return;
+        }
+        if let Some(entry) = self
+            .toplevels
+            .iter()
+            .find(|entry| entry.active && !entry.closed)
+        {
+            entry.handle.activate(seat);
+            self.note("keyboard handed back to the active window".to_string());
+        }
+    }
+
+    /// Remember a desktop file for Paste, without touching it yet.
+    fn set_clipboard(&mut self, cut: bool) {
+        let Some(index) = self.app.st.desk.selected else {
+            return;
+        };
+        let Some(icon) = self.app.st.desk.icons.get(index).cloned() else {
+            return;
+        };
+        self.app.st.desk.clipboard = Some(desk::clipboard_from(&icon, cut));
+        self.app.st.desk.say(format!(
+            "{} “{}” — right-click the desktop to paste",
+            if cut { "Cut" } else { "Copied" },
+            icon.file
+        ));
     }
 
     // -- drawing ---------------------------------------------------------
@@ -903,6 +1008,17 @@ impl Session {
         } else {
             None
         };
+        if need_new && fresh.is_none() {
+            // The shared-memory buffer could not be allocated. On a 2 GB live
+            // session that is what a panel which opens but never paints looks
+            // like, and an open panel also holds the keyboard: the keys then go
+            // into something invisible and the desktop reads as "typing stopped
+            // working". Do not spin here; `pump` retries a surface that has
+            // never had a buffer once a second, so a short shortage recovers by
+            // itself instead of lasting until some unrelated repaint.
+            self.note(format!("no buffer for {id:?} at {width}x{height}"));
+            return false;
+        }
 
         let entry = &mut self.surfaces[idx];
         if fresh.is_some() {
@@ -1157,6 +1273,7 @@ impl Session {
                 self.app.st.query.pop();
             }
             Action::Launch(i) => {
+                self.launching = true;
                 if let Some(app) = self.app.st.apps.get(i) {
                     if let Err(e) = app.launch() {
                         eprintln!("refurb-shell: could not launch {}: {e}", app.name);
@@ -1185,6 +1302,7 @@ impl Session {
                     );
                     system::spawn("brave-browser", &["--new-window", &url]);
                 }
+                self.launching = true;
                 self.app.st.launcher_open = false;
                 self.app.st.focus = Focus::None;
             }
@@ -1233,23 +1351,13 @@ impl Session {
             Action::DeskRename => {
                 if let Some(index) = self.app.st.desk.selected {
                     if let Some(icon) = self.app.st.desk.icons.get(index) {
-                        self.app.st.desk.renaming = Some((index, icon.file.clone()));
+                        self.app.st.desk.begin_rename(index, icon.file.clone());
                     }
                 }
                 self.app.st.desk.menu = None;
             }
-            Action::DeskRenameChar(c) => {
-                if let Some((_, text)) = &mut self.app.st.desk.renaming {
-                    if !c.is_control() && text.chars().count() < 120 {
-                        text.push(c);
-                    }
-                }
-            }
-            Action::DeskRenameBackspace => {
-                if let Some((_, text)) = &mut self.app.st.desk.renaming {
-                    text.pop();
-                }
-            }
+            Action::DeskRenameChar(c) => self.app.st.desk.rename_char(c),
+            Action::DeskRenameBackspace => self.app.st.desk.rename_backspace(),
             Action::DeskRenameCommit => self.commit_rename(),
             Action::DeskRenameCancel => self.app.st.desk.renaming = None,
             Action::DeskDelete => {
@@ -1266,6 +1374,69 @@ impl Session {
                     }
                 }
             }
+            Action::DeskCut => {
+                self.app.st.desk.menu = None;
+                self.set_clipboard(true);
+            }
+            Action::DeskCopy => {
+                self.app.st.desk.menu = None;
+                self.set_clipboard(false);
+            }
+            Action::DeskPaste => {
+                self.app.st.desk.menu = None;
+                if let Some(clip) = self.app.st.desk.clipboard.clone() {
+                    match desk::paste(&clip) {
+                        Ok(name) => {
+                            // A cut is a move: once pasted it is no longer "on
+                            // the clipboard", which is what makes a second
+                            // Paste a no-op instead of a second copy.
+                            if clip.cut {
+                                self.app.st.desk.clipboard = None;
+                            }
+                            desk::refresh(&mut self.app.st.desk, true);
+                            self.app.st.desk.selected = self
+                                .app
+                                .st
+                                .desk
+                                .icons
+                                .iter()
+                                .position(|icon| icon.file == name);
+                            self.app.st.desk.say(format!("Pasted {name}"));
+                        }
+                        Err(error) => self.app.st.desk.say(error),
+                    }
+                }
+            }
+            Action::DeskDeleteForever => {
+                self.app.st.desk.menu = None;
+                if let Some(index) = self.app.st.desk.selected {
+                    self.app.st.desk.dialog = Some(desk::Dialog::ConfirmDelete { icon: index });
+                }
+            }
+            Action::DeskDeleteConfirm => {
+                let Some(dialog) = self.app.st.desk.dialog.take() else {
+                    return;
+                };
+                let desk::Dialog::ConfirmDelete { icon } = dialog else {
+                    return;
+                };
+                if let Some(icon) = self.app.st.desk.icons.get(icon).cloned() {
+                    match desk::delete_forever(&icon) {
+                        Ok(()) => {
+                            self.app.st.desk.say(format!("Deleted {}", icon.name));
+                            desk::refresh(&mut self.app.st.desk, true);
+                        }
+                        Err(error) => self.app.st.desk.say(error),
+                    }
+                }
+            }
+            Action::DeskProperties => {
+                self.app.st.desk.menu = None;
+                if let Some(index) = self.app.st.desk.selected {
+                    self.app.st.desk.dialog = Some(desk::Dialog::Properties { icon: index });
+                }
+            }
+            Action::DeskDialogClose => self.app.st.desk.dialog = None,
             Action::DeskNewFolder => {
                 self.app.st.desk.menu = None;
                 match desk::new_folder() {
@@ -1299,7 +1470,9 @@ impl Session {
                             .iter()
                             .position(|icon| icon.file == name);
                         self.app.st.desk.selected = index;
-                        self.app.st.desk.renaming = index.map(|index| (index, name));
+                        if let Some(index) = index {
+                            self.app.st.desk.begin_rename(index, name);
+                        }
                     }
                     Err(error) => self.app.st.desk.say(error),
                 }
@@ -1860,7 +2033,10 @@ impl Session {
             }
             Err(error) => {
                 self.app.st.desk.say(error);
-                self.app.st.desk.renaming = Some((index, name));
+                // Keep what was typed so it can be corrected, but do not treat
+                // the next character as replacing the whole name again.
+                self.app.st.desk.begin_rename(index, name);
+                self.app.st.desk.rename_typed = true;
             }
         }
     }
@@ -2434,6 +2610,15 @@ impl Session {
     // -- input -----------------------------------------------------------
 
     fn on_key(&mut self, key: Key) {
+        // A properties or delete card on the desktop answers Escape. It holds
+        // no keyboard grab of its own, so Escape here only matters when the
+        // desktop is the surface with the keyboard.
+        if self.app.st.desk.dialog.is_some() {
+            if key == Key::Escape {
+                self.dispatch(Action::DeskDialogClose);
+            }
+            return;
+        }
         // A desktop icon being renamed owns the keyboard until Enter or Escape.
         if self.app.st.desk.renaming.is_some() {
             match key {
@@ -2609,6 +2794,11 @@ impl Session {
         self.pointer_down = true;
 
         let Some((rect, action)) = found else {
+            // A press on the empty part of the desktop finishes a rename: the
+            // user has clearly gone somewhere else with the pointer.
+            if self.app.st.desk.renaming.is_some() {
+                self.dispatch(Action::DeskRenameCommit);
+            }
             // A press on the empty part of a shell surface is "outside" as far
             // as the quick panel is concerned.
             if self.app.st.desk.menu.is_some() {
@@ -2847,6 +3037,12 @@ impl Session {
         while let Ok(msg) = self.rx.try_recv() {
             self.on_msg(msg);
         }
+        // A grab that outlives its reason is a dead keyboard: if nothing is
+        // being renamed, the desktop must not be holding keyboard interactivity
+        // for a moment longer than the state that justified it.
+        if self.app.st.desk.renaming.is_none() {
+            self.set_desk_keyboard(DeskKeys::Off);
+        }
         let now = Instant::now();
         if now.duration_since(self.last_tick) >= Duration::from_secs(1) {
             self.last_tick = now;
@@ -2887,6 +3083,22 @@ impl Session {
                 if Instant::now() >= until {
                     self.app.st.display.identify_until = None;
                     self.invalidate(None);
+                }
+            }
+
+            // A surface that has never had a buffer stays blank for as long as
+            // nothing else repaints it, and a blank launcher still takes the
+            // keyboard. Retry those once a second: it costs nothing when every
+            // surface has a frame, and it heals as soon as memory is available.
+            let blank: Vec<Surface> = self
+                .surfaces
+                .iter()
+                .filter(|entry| entry.configured && entry.buffers.iter().all(|b| b.is_none()))
+                .map(|entry| entry.id)
+                .collect();
+            for id in blank {
+                if self.redraw(id) {
+                    self.note(format!("first frame for {id:?} on a retry"));
                 }
             }
         }
@@ -3508,6 +3720,22 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Session {
                     group,
                 };
                 session.keymap.update_modifiers(&session.modifiers);
+            }
+            wl_keyboard::Event::Leave { .. } => {
+                // The keyboard moved to a window, so a rename on the desktop is
+                // over. Leaving the field open would keep a text box on the
+                // wallpaper that swallows every keystroke meant for the window
+                // in front of it - the exact bug the owner hit in Brave and in
+                // the file manager's rename dialog.
+                if session.app.st.desk.renaming.is_some() {
+                    session.dispatch(Action::DeskRenameCommit);
+                    if session.app.st.desk.renaming.is_some() {
+                        // An invalid name (or a file that vanished) must not
+                        // keep the desktop's keyboard interactivity alive.
+                        session.app.st.desk.renaming = None;
+                        session.sync_panels();
+                    }
+                }
             }
             wl_keyboard::Event::Key { key, state, .. } => {
                 if matches!(state, WEnum::Value(wl_keyboard::KeyState::Pressed)) {

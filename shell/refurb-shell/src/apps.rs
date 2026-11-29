@@ -18,6 +18,11 @@ pub struct App {
     pub comment: String,
     pub exec: String,
     pub icon: String,
+    /// `StartupWMClass`: the class an X11 client puts on its windows. Half the
+    /// XWayland programs in this image report a class that is neither the
+    /// desktop file's id nor its command, and without this their windows could
+    /// not be matched to their entry (and therefore had no icon).
+    pub startup_wm_class: String,
     pub terminal: bool,
     /// `X-Refurb-Web`: a web application opened in Brave (Microsoft 365, etc).
     pub web: Option<String>,
@@ -199,6 +204,7 @@ pub fn parse_desktop(id: &str, text: &str) -> Option<App> {
             "Comment" => app.comment = value.to_string(),
             "Exec" => app.exec = value.to_string(),
             "Icon" => app.icon = value.to_string(),
+            "StartupWMClass" => app.startup_wm_class = value.to_string(),
             "NoDisplay" => no_display = value.eq_ignore_ascii_case("true"),
             "Hidden" => hidden = value.eq_ignore_ascii_case("true"),
             "Terminal" => app.terminal = value.eq_ignore_ascii_case("true"),
@@ -367,6 +373,9 @@ pub fn matches_toplevel(app: &App, app_id: &str) -> bool {
     if app.id.to_lowercase() == stem {
         return true;
     }
+    if !app.startup_wm_class.is_empty() && app.startup_wm_class.to_lowercase() == stem {
+        return true;
+    }
     split_exec(&app.exec).first().is_some_and(|program| {
         let program = program.to_lowercase();
         let base = PathBuf::from(&program)
@@ -467,6 +476,18 @@ mod tests {
         assert!(matches_toplevel(&brave, "brave-browser.desktop"));
         assert!(!matches_toplevel(&brave, "pcmanfm"));
         assert!(!matches_toplevel(&brave, ""));
+        // An X11 window reports its WM_CLASS, which is written down in the
+        // desktop entry as StartupWMClass and may match neither the id nor the
+        // command. That is what makes e.g. Jellyfin Media Player match.
+        let jellyfin = parse_desktop(
+            "com.github.iwalton3.jellyfin-media-player",
+            "[Desktop Entry]\nType=Application\nName=Jellyfin Media Player\n\
+             Exec=jellyfinmediaplayer\nIcon=com.github.iwalton3.jellyfin-media-player\n\
+             StartupWMClass=com.github.iwalton3.jellyfin-media-player\n",
+        )
+        .unwrap();
+        assert!(matches_toplevel(&jellyfin, "com.github.iwalton3.jellyfin-media-player"));
+        assert!(!matches_toplevel(&jellyfin, "brave-browser"));
         let files = parse_desktop(
             "refurb-files",
             "[Desktop Entry]\nType=Application\nName=Files\nExec=pcmanfm\n",

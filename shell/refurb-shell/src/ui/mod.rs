@@ -163,6 +163,20 @@ pub enum Action {
     DeskOpen,
     DeskRename,
     DeskDelete,
+    /// Put the selected desktop file on the desktop clipboard, for a move or a
+    /// copy; Paste is what actually touches the files.
+    DeskCut,
+    DeskCopy,
+    /// Duplicate (or move) the clipboard item into the desktop.
+    DeskPaste,
+    /// Remove the file for good, after the confirmation card.
+    DeskDeleteForever,
+    /// Show size, type, location and modification time for an icon.
+    DeskProperties,
+    /// Close the desktop's properties or delete card without doing anything.
+    DeskDialogClose,
+    /// Carry out the permanent delete the card is asking about.
+    DeskDeleteConfirm,
     DeskNewFolder,
     /// Create an empty "New Text Document.txt" on the desktop and start its
     /// rename, as the Windows desktop does.
@@ -711,25 +725,79 @@ pub fn glyph_for(app: &DesktopApp) -> icons::Glyph {
         }
         return icons::Glyph::Globe;
     }
-    let s = format!("{} {}", app.id.to_lowercase(), app.name.to_lowercase());
-    let has = |k: &str| s.contains(k);
-    if has("brave") {
+    let t = format!(
+        "{} {} {} {}",
+        app.id.to_lowercase(),
+        app.name.to_lowercase(),
+        app.exec.to_lowercase(),
+        app.icon.to_lowercase()
+    );
+    glyph_for_keywords(&t)
+}
+
+/// Icon for a window the compositor reported.
+///
+/// The taskbar used to have its own, much shorter table, so a running program
+/// whose desktop entry this catalogue *did* know about (foot, Mousepad,
+/// Jellyfin Media Player, xarchiver) still drew the same grey four-square
+/// placeholder. One lookup now serves both: the window's app_id is matched to a
+/// desktop entry — including the X11 `StartupWMClass` — and that entry's name,
+/// command and icon name are used exactly as if it had been launched from the
+/// launcher. Only a window with no entry at all falls back to its own id and
+/// title.
+pub fn glyph_for_window(apps: &[DesktopApp], app_id: &str, title: &str) -> icons::Glyph {
+    let id = app_id.trim();
+    if !id.is_empty() {
+        if let Some(app) = apps.iter().find(|app| apps::matches_toplevel(app, id)) {
+            return glyph_for(app);
+        }
+    }
+    let text = format!("{id} {title}").to_lowercase();
+    glyph_for_keywords(&text)
+}
+
+/// The keyword table every application goes through. Each program this image
+/// ships has a row, so the generic grid is left for a program nobody has
+/// described — not for the terminal, the editor or the media player.
+fn glyph_for_keywords(text: &str) -> icons::Glyph {
+    let has = |k: &str| text.contains(k);
+    if has("cockpit") {
+        icons::Glyph::Shield
+    } else if has("brave") || has("chrom") || has("firefox") || has("browser") {
         icons::Glyph::Globe
-    } else if has("file") || has("folder") {
+    } else if has("file") || has("folder") || has("pcmanfm") || has("nautilus") {
         icons::Glyph::Folder
-    } else if has("setting") {
+    } else if has("setting") || has("control centre") || has("control center") {
         icons::Glyph::Gear
+    } else if has("terminal") || has("console") || has("foot") || has("btop") || has("konsole") {
+        icons::Glyph::Terminal
     } else if has("install") || has("calamares") {
         // The live desktop's installer shortcut and the launcher's installer
         // entry: a download arrow reads as "put this on the disk".
         icons::Glyph::Download
-    } else if has("cockpit") {
-        icons::Glyph::Shield
     } else if has("store") || has("software") {
         // The application store: dde-store's desktop entry and package name.
         icons::Glyph::Store
-    } else if has("terminal") || has("console") || has("shell") {
-        icons::Glyph::Terminal
+    } else if has("mousepad") || has("editor") || has("text") || has("writer") {
+        icons::Glyph::Doc
+    } else if has("jellyfin")
+        || has("player")
+        || has("media")
+        || has("video")
+        || has("vlc")
+        || has("mpv")
+    {
+        icons::Glyph::Play
+    } else if has("archiv") || has("xarchiver") || has("file-roller") {
+        icons::Glyph::Archive
+    } else if has("volume") || has("audio") || has("sound") || has("pavucontrol") {
+        icons::Glyph::Volume
+    } else if has("bluetooth") || has("blueman") {
+        icons::Glyph::Bluetooth
+    } else if has("network") || has("nm-connection") || has("wi-fi") || has("wifi") {
+        icons::Glyph::Wifi
+    } else if has("wallpaper") || has("display") || has("monitor") || has("screen") {
+        icons::Glyph::Display
     } else {
         icons::Glyph::Grid
     }
@@ -917,6 +985,77 @@ mod tests {
             hits.iter().any(|(_, action)| matches!(action, Action::DeskIcon(0))),
             "an icon must be clickable"
         );
+    }
+
+    #[test]
+    fn common_applications_get_their_own_icon() {
+        let mk = |id: &str, name: &str, exec: &str| DesktopApp {
+            id: id.into(),
+            name: name.into(),
+            exec: exec.into(),
+            ..Default::default()
+        };
+        // The programs this image actually ships, with the window ids the
+        // compositor sees. Every one of them has to be recognisable in the
+        // taskbar; sharing one grey placeholder was the report.
+        let catalogue = vec![
+            mk("brave-browser", "Brave", "brave-browser"),
+            mk("refurb-files", "Files", "pcmanfm"),
+            mk("foot", "Foot", "foot"),
+            mk("org.xfce.mousepad", "Text Editor", "mousepad"),
+            mk(
+                "com.github.iwalton3.jellyfin-media-player",
+                "Jellyfin Media Player",
+                "jellyfinmediaplayer",
+            ),
+            mk("xarchiver", "Xarchiver", "xarchiver"),
+            mk("refurb-settings", "Settings", "refurb-shell --send settings"),
+        ];
+        let glyph = |id: &str| glyph_for_window(&catalogue, id, "");
+        assert_eq!(glyph("brave-browser"), icons::Glyph::Globe);
+        assert_eq!(glyph("pcmanfm"), icons::Glyph::Folder);
+        assert_eq!(glyph("foot"), icons::Glyph::Terminal);
+        assert_eq!(glyph("mousepad"), icons::Glyph::Doc);
+        assert_eq!(
+            glyph("com.github.iwalton3.jellyfin-media-player"),
+            icons::Glyph::Play
+        );
+        assert_eq!(glyph("xarchiver"), icons::Glyph::Archive);
+        assert_eq!(glyph("refurb-settings"), icons::Glyph::Gear);
+        // A window nobody has described still gets the generic one, but the
+        // icon is chosen from its own id first, not handed out to everybody.
+        assert_eq!(glyph("some-unknown-client"), icons::Glyph::Grid);
+        assert_eq!(
+            glyph_for_window(&catalogue, "some-unknown-client", "Archive Manager"),
+            icons::Glyph::Archive
+        );
+    }
+
+    #[test]
+    fn the_delete_card_asks_before_deleting() {
+        let mut app = App::new();
+        app.st.desk.icons = vec![crate::desktop::Icon {
+            name: "notes.txt".into(),
+            file: "notes.txt".into(),
+            path: std::path::PathBuf::from("/home/x/Desktop/notes.txt"),
+            kind: crate::desktop::Kind::File,
+            app: None,
+            col: 0,
+            row: 0,
+        }];
+        app.st.desk.dialog = Some(crate::desktop::Dialog::ConfirmDelete { icon: 0 });
+        let (_, hits) = app.render(Surface::Desktop, 1024, 700);
+        let actions: Vec<&Action> = hits.iter().map(|(_, action)| action).collect();
+        assert!(
+            actions.iter().any(|a| matches!(a, Action::DeskDeleteConfirm)),
+            "the card must offer the delete"
+        );
+        assert!(
+            actions.iter().any(|a| matches!(a, Action::DeskDialogClose)),
+            "and a way to cancel it"
+        );
+        // Nothing deletes on the click that opened the card.
+        assert!(!actions.iter().any(|a| matches!(a, Action::DeskDeleteForever)));
     }
 
     #[test]

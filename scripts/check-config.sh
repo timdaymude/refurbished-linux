@@ -534,7 +534,7 @@ echo "== r18.1: taskbar icons, notifications, Bluetooth, audio, clock, archives,
 # Running windows are compact icons in one centred group, each with a running
 # pip; a titled chip per window is what pulled the group sideways.
 if grep -q 'fn running_pip' "$ROOT/shell/refurb-shell/src/ui/bar.rs" && \
-   grep -q 'fn glyph_for_app_id' "$ROOT/shell/refurb-shell/src/ui/bar.rs" && \
+   grep -q 'fn group_glyph' "$ROOT/shell/refurb-shell/src/ui/bar.rs" && \
    grep -q 'Action::ActivateToplevel(target)' "$ROOT/shell/refurb-shell/src/ui/bar.rs" && \
    ! grep -q 'chip_w' "$ROOT/shell/refurb-shell/src/ui/bar.rs"; then
     ok "running windows are compact icons in the centred group, with a pip"
@@ -627,6 +627,66 @@ fi
 
 # The service that must stay masked is the offline updater, not the security
 # timer: an outage here would silently stop security patches.
+echo "== r18.2: keyboard focus, taskbar geometry, icons, desktop file management"
+SESS="$ROOT/shell/refurb-shell/src/session/mod.rs"
+# The keyboard died because the desktop held an EXCLUSIVE grab for renaming and
+# never gave it back when the user clicked into an application. The desktop
+# holds it only while a name is being typed and must release it on leave, on a
+# press outside the field and when the rename ends. No timer may change the
+# state under the user — a field that stops accepting text after 1.5 s is the
+# same bug again — so `OnDemand` and any timed downgrade must be gone.
+if grep -q 'enum DeskKeys' "$SESS" && \
+   grep -q 'DeskKeys::Held' "$SESS" && \
+   grep -q 'KeyboardInteractivity::Exclusive' "$SESS" && \
+   ! grep -q 'KeyboardInteractivity::OnDemand' "$SESS" && \
+   ! grep -q 'desk_keys_at' "$SESS" && \
+   grep -q 'wl_keyboard::Event::Leave' "$SESS" && \
+   grep -q 'fn refocus_active_toplevel' "$SESS" && \
+   ! grep -q 'desk_keys: bool' "$SESS"; then
+    ok "the desktop releases the keyboard when focus moves to a window"
+else
+    err "the desktop can still hold an exclusive keyboard grab after a rename"
+fi
+
+# Typing a name over a desktop icon replaces the old one and keeps the
+# extension, as every desktop has done since Windows 95; it must not append to
+# the old name or drop the `.txt`.
+if grep -q 'fn begin_rename' "$ROOT/shell/refurb-shell/src/desktop.rs" && \
+   grep -q 'fn rename_char' "$ROOT/shell/refurb-shell/src/desktop.rs" && \
+   grep -q 'typing_a_new_name_replaces_the_old_base_name' "$ROOT/shell/refurb-shell/src/desktop.rs"; then
+    ok "desktop rename replaces the old name and keeps the extension"
+else
+    err "desktop rename still appends to the old name"
+fi
+
+# The taskbar group is centred by a pure function that drops icons instead of
+# sliding the group left, and the running-window glyphs come from the shared
+# application icon table (with StartupWMClass matching).
+if grep -q '^pub fn layout(' "$ROOT/shell/refurb-shell/src/ui/bar.rs" && \
+   grep -q 'too_many_applications_drop_icons_instead_of_moving_left' "$ROOT/shell/refurb-shell/src/ui/bar.rs" && \
+   grep -q 'fn glyph_for_window' "$ROOT/shell/refurb-shell/src/ui/mod.rs" && \
+   grep -q 'StartupWMClass' "$ROOT/shell/refurb-shell/src/apps.rs" && \
+   grep -q 'Jellyfin Media Player' "$ROOT/shell/refurb-shell/src/ui/mod.rs"; then
+    ok "the taskbar centres its group and every shipped application has its own icon"
+else
+    err "the taskbar layout or the per-application icons are incomplete"
+fi
+
+# Desktop file management: the menu offers Open/Rename/Cut/Copy/Move to Trash/
+# Delete Permanently/Properties, and Paste on the empty desktop. A permanent
+# delete is confirmed first and can only reach files in ~/Desktop.
+if grep -q 'Action::DeskCut' "$ROOT/shell/refurb-shell/src/ui/deskicons.rs" && \
+   grep -q 'Action::DeskPaste' "$ROOT/shell/refurb-shell/src/ui/deskicons.rs" && \
+   grep -q 'Delete Permanently' "$ROOT/shell/refurb-shell/src/ui/deskicons.rs" && \
+   grep -q 'Action::DeskProperties' "$ROOT/shell/refurb-shell/src/ui/deskicons.rs" && \
+   grep -q 'DeskDeleteConfirm' "$ROOT/shell/refurb-shell/src/ui/deskicons.rs" && \
+   grep -q 'fn paste_into' "$ROOT/shell/refurb-shell/src/desktop.rs" && \
+   grep -q 'Only items on the desktop can be deleted' "$ROOT/shell/refurb-shell/src/desktop.rs"; then
+    ok "desktop files can be opened, renamed, cut, copied, pasted, trashed, deleted and inspected"
+else
+    err "desktop file management is incomplete"
+fi
+
 echo "== no offline packagekit update daemon or indexer is enabled"
 # Only the units passed to mask() count. Round 18's stale-mask cleanup loop
 # mentions unattended-upgrades.service on purpose (it removes the /dev/null

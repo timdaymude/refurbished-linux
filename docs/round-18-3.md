@@ -180,8 +180,10 @@ earbuds now track the bar has to be answered on Craig.
 
 ### Automated
 
-- `cargo test --release` in `shell/refurb-shell`: **73 tests pass** (no Rust
-  changed in this round; the suite is run because the shell is repackaged).
+- `cargo test` in `shell/refurb-shell`: **not re-run**. No Rust changed in this
+  round — the shell binary is r18.2's, repackaged — and cargo is not installed in
+  this build session. The last recorded run is r18.2's **73 passed, 0 failed**
+  (`docs/releases.md`).
 - `./scripts/check-config.sh`: **all checks passed**, including the new r18.3
   group.
 - `scripts/setuid-restore.sh <rootfs> --verify` is part of the build and passes

@@ -3,6 +3,29 @@
 This is the list you should read before believing a claim about Reawakening
 OS. It is ordered by how much it could hurt.
 
+## Round 18.3: the password dialog, the store, and the earbuds
+
+- **The administrator password dialog is fixed and verified; the store's
+  Install button now starts its work.** One file caused both reports:
+  `/usr/lib/polkit-1/polkit-agent-helper-1` shipped `0755` instead of `4755`, so
+  PAM could not read `/etc/shadow` and authentication failed before a password
+  could be typed. It comes from one list again, `scripts/setuid-restore.sh`,
+  which the build applies in both stages, verifies, and fails on.
+- **A large Flatpak still cannot be installed from the live medium.** The
+  overlay is 987 MB at 2 GB of RAM and 2.0 GB at 4 GB; VLC plus
+  `org.kde.Platform` needs about 1.5 GB. The store now starts the install and
+  says *Not enough disk space for operation* instead of sitting at *Preparing…*.
+  Installing from the installed system is unaffected.
+- **The Bluetooth volume change is configuration-only until Craig listens.**
+  `bluez5.enable-hw-volume = false` is in the image, parses and loads, and the
+  built-in output path is untouched. Whether the earbuds' own buttons and the
+  bar now agree is a hardware test.
+- **The store takes minutes to appear when it is not started from the desktop.**
+  Started from a serial console during testing it printed *No App Data Found*
+  and mapped its window about a minute later; started the way the desktop starts
+  it, it listed the catalogue normally. That is the test harness, and it is why
+  the store was driven in short windows.
+
 ## Round 18.2: the keyboard, and what is left
 
 - **The keyboard fault is fixed where it was found, and still needs Craig.**

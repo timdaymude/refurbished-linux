@@ -4,7 +4,7 @@
 
 A small, quick, browser-first operating system for computers that modern systems
 have left behind: dual-core, 2 GB of RAM, an old integrated GPU, a spinning disk.
-Version **0.3.0** (release r18.2, test image) — dark by default, with a bootable ISO that
+Version **0.3.0** (release r18.3, test image) — dark by default, with a bootable ISO that
 installs with the Calamares graphical installer and ships the Reawakening
 wallpapers.
 
@@ -41,6 +41,26 @@ icons, its own font, its own interaction model — running on top of the tiny
 ## Status: read this before trusting anything
 
 **Verified**
+
+- `reawakening-os-0.3.0-r18.3-amd64.iso` builds end to end and is
+  **1,339,555,840 bytes** with SHA256
+  (`b17e4e06348e9c288467009d5515720d6b44253d32d18a0a3b09829d82a2790f`). r18.3
+  fixes the three defects Craig reported after r18.2, and **two of them were one
+  file**. `polkit-agent-helper-1` shipped without its setuid bit, so it ran as
+  the desktop user, could not read `/etc/shadow`, and refused every password
+  before one could be typed: Settings → Remote's dialog appeared and was already
+  over (`pkexec: Not authorized`), and the App Store's VLC install sat at
+  *Preparing…* because the same authorization had already failed. `fusermount3`
+  was missing its bit for the same reason, which is why Flatpak warned that it
+  could not unmount revokefs. Both modes now come from one list,
+  `scripts/setuid-restore.sh`, which the build applies in both stages, verifies,
+  and **fails on** if a mode is wrong; `check-config.sh` keeps the list honest.
+  Bluetooth output no longer hands the sink volume to the earbuds as an AVRCP
+  step (`bluez5.enable-hw-volume = false`), so the bar's percentage is the level
+  PipeWire actually applies — configuration-verified only, because there is no
+  Bluetooth radio in the build environment. Not proven: Craig's earbuds, the
+  built-in speakers on Craig, and Cockpit's web login from another computer — see
+  `docs/round-18-3.md`.
 
 - `reawakening-os-0.3.0-r18.2-amd64.iso` builds end to end and is
   **1,335,623,680 bytes** with SHA256

@@ -231,25 +231,13 @@ stage_configure() {
         rm -f "$ROOTFS/tmp/hook.sh"
     done
 
-    # The build is rootless: tar runs as one mapped uid and silently drops the
-    # setuid/setgid bits, so dpkg records them but the files stay 0755. The
-    # squashfs then ships a sudo that refuses to run ("must be owned by uid 0
-    # and have the setuid bit set") and a su that cannot change user. Restore
-    # the bits the packages ask for, explicitly.
-    as_root chroot "$ROOTFS" /bin/bash -c '
-        set -e
-        for f in /usr/bin/sudo /usr/bin/su /usr/bin/passwd /usr/bin/chsh \
-                 /usr/bin/chfn /usr/bin/newgrp /usr/bin/gpasswd \
-                 /usr/bin/mount /usr/bin/umount /usr/bin/pkexec \
-                 /usr/lib/dbus-1.0/dbus-daemon-launch-helper; do
-            if [ -e "$f" ]; then chmod 4755 "$f"; fi
-        done
-        for f in /usr/sbin/unix_chkpwd \
-                 /usr/lib/openssh/ssh-keysign; do
-            if [ -e "$f" ]; then chmod 2755 "$f"; fi
-        done
-        true
-    '
+    # The build is rootless: dpkg runs with --force-not-root behind a chown
+    # shim, so a postinst that sets a setuid bit records it and the file still
+    # lands 0755. The list of files and modes lives in one place now; round
+    # 18.2 kept it inline here and omitted the polkit agent helper and
+    # fusermount3, which silently disabled every password prompt and Flatpak's
+    # revokefs mount.
+    "$ROOT/scripts/setuid-restore.sh" "$ROOTFS"
 
     # live-boot needs an initramfs that knows how to find the squashfs.
     as_root env LD_PRELOAD=/lib/libchownshim.so TAR_OPTIONS="--no-same-owner" chroot "$ROOTFS" /bin/bash -c "
@@ -312,19 +300,15 @@ stage_squashfs() {
     [ -d "$ROOTFS/var/spool/cron/crontabs" ] && chmod 1730 "$ROOTFS/var/spool/cron/crontabs"
     [ -d "$ROOTFS/etc/polkit-1/rules.d" ] && chmod 0755 "$ROOTFS/etc/polkit-1/rules.d"
 
-    # Restore the setuid bits the packages ask for. A filesystem assembled from
-    # an extracted squashfs (or extracted without privileges) has them cleared,
-    # and then sudo refuses to run at all:
+    # Restore the setuid bits the packages ask for, then prove it. A filesystem
+    # assembled from an extracted squashfs (or extracted without privileges)
+    # has them cleared, and then sudo refuses to run at all:
     #   sudo: /usr/bin/sudo must be owned by uid 0 and have the setuid bit set
     # which leaves the machine with no way to perform an administrative task.
-    for f in usr/bin/sudo usr/bin/su usr/bin/passwd usr/bin/chsh usr/bin/chfn \
-             usr/bin/newgrp usr/bin/gpasswd usr/bin/mount usr/bin/umount \
-             usr/bin/pkexec usr/lib/dbus-1.0/dbus-daemon-launch-helper; do
-        [ -e "$ROOTFS/$f" ] && chmod 4755 "$ROOTFS/$f"
-    done
-    for f in usr/sbin/unix_chkpwd usr/lib/openssh/ssh-keysign; do
-        [ -e "$ROOTFS/$f" ] && chmod 2755 "$ROOTFS/$f"
-    done
+    # The verification step is what stops a future edit from dropping one
+    # silently: a wrong mode here is a broken password dialog, not a warning.
+    "$ROOT/scripts/setuid-restore.sh" "$ROOTFS"
+    "$ROOT/scripts/setuid-restore.sh" "$ROOTFS" --verify
 
     install -d "$ISODIR/live"
     cp "$ROOTFS/boot/vmlinuz-"* "$ISODIR/live/vmlinuz"

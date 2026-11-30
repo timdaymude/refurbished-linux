@@ -29,6 +29,7 @@ full per-release report.
 | 0.3.0-r18 automatic security updates, centred taskbar, forgiving snapping, Right Alt as Super, Desktop Preferences hidden **(prerelease)** | 1,293,287,424 | `7139cec308dc7a9f2294fed932cc55bf11917573efcb102e019423bb41954bd0` | `v0.3.0-r18` — `reawakening-os-0.3.0-r18-amd64.iso` | none (release is the copy) |
 | 0.3.0-r18.1 Craig regressions: stable centred taskbar, five-second notifications, Bluetooth repair, WirePlumber audio, unattended updates, 12-hour clock, archive menu, Text Editor **(prerelease)** | 1,317,634,048 | `8c982096f7e146857dfa6d7d17bb270bec93977bb3c15f8358e32bfd18f7a32a` | `v0.3.0-r18.1` — `reawakening-os-0.3.0-r18.1-amd64.iso` | none (release is the copy) |
 | 0.3.0-r18.2 the keyboard is held only while renaming, rename replaces the old name, the taskbar never left-aligns, per-application icons, desktop cut/copy/paste/trash/delete/properties, a launcher that always paints **(prerelease)** | 1,335,623,680 | `86dbfe8ccc4b22bb35285b5c236b4d340a3870265ac7d7a9fbf1e6e90a7e72e7` | `v0.3.0-r18.2` — `reawakening-os-0.3.0-r18.2-amd64.iso` | none (release is the copy) |
+| 0.3.0-r18.3 the polkit agent helper and fusermount3 are setuid again (administrator password dialogs and Flatpak installs), Bluetooth volume applied in software **(prerelease)** | 1,339,555,840 | `b17e4e06348e9c288467009d5515720d6b44253d32d18a0a3b09829d82a2790f` | `v0.3.0-r18.3` — `reawakening-os-0.3.0-r18.3-amd64.iso` | none (release is the copy) |
 
 ## Naming
 
@@ -42,6 +43,21 @@ applies to new images only.
 
 ## How each one was verified
 
+- **r18.3**: published as a prerelease with the ISO and its `.sha256` report.
+  Verified from the shipped ISO in QEMU (BIOS optical boot, 1280×800): the three
+  setuid modes in the image (`polkit-agent-helper-1`, `fusermount3`, `sudo` are
+  `-rwsr-xr-x`); Settings → Remote's administrator dialog stayed open with the
+  password field focused, accepted the password and turned remote access on with
+  a password set; the App Store found VLC on Flathub, its Install button started
+  a transaction in which `flatpak-system-helper` pulled and installed the four
+  runtimes VLC needs (the step that never began on r18.2), and the only stop was
+  the live overlay's free space (503 MB left of 2.0 GB, *Not enough disk space
+  for operation*); `spa-json-dump` reads the new Bluetooth rule as
+  `bluez5.enable-hw-volume = false` and WirePlumber starts with it without error.
+  `check-config.sh` all passed with a new r18.3 group; the setuid list is
+  verified by the build itself. Not proven: a complete install of VLC through
+  the button on the live medium (needs ~1.5 GB), the audible Bluetooth volume on
+  the earbuds, and the built-in codec — see `round-18-3.md`.
 - **r18.2**: published as a prerelease with the ISO and its `.sha256` report.
   Verified from the shipped image in QEMU (BIOS optical boot, 2 GB): the
   desktop-rename fault driven end to end (a New Text Document renamed by typing,

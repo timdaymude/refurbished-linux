@@ -687,6 +687,46 @@ else
     err "desktop file management is incomplete"
 fi
 
+echo "== r18.3: password prompts, Flatpak installs, Bluetooth volume"
+# Every polkit password prompt (Settings -> Remote, the App Store) was refused
+# the instant it opened on r18.2 because polkit-agent-helper-1 shipped 0755: it
+# could not read /etc/shadow, so pkexec answered "Not authorized" before anyone
+# could type. The rootless build drops the bit dpkg's postinst sets, so one
+# shared list has to name it - and Flatpak's revokefs mount needs fusermount3
+# setuid for the same reason. The build applies the list and then verifies it.
+setuid="$ROOT/scripts/setuid-restore.sh"
+if [ -x "$setuid" ] && \
+   grep -q 'usr/lib/polkit-1/polkit-agent-helper-1' "$setuid" && \
+   grep -q 'usr/bin/fusermount3' "$setuid" && \
+   grep -q '4755' "$setuid" && \
+   [ "$(grep -c 'scripts/setuid-restore.sh' "$ROOT/scripts/mkiso.sh")" -ge 2 ] && \
+   grep -q 'polkit-mate-authentication-agent-1' "$INC/etc/xdg/labwc/autostart"; then
+    ok "the polkit agent helper and fusermount3 are restored setuid, and verified, by the build"
+else
+    err "a password prompt or a Flatpak install can still fail on a missing setuid bit"
+fi
+
+# Cockpit stays an administrative action that runs the helper through pkexec.
+if grep -q 'org.freedesktop.policykit.exec.path' \
+       "$INC/usr/share/polkit-1/actions/org.reawakening.cockpit.policy" && \
+   grep -q 'auth_admin' \
+       "$INC/usr/share/polkit-1/actions/org.reawakening.cockpit.policy" && \
+   grep -q 'pkexec' "$ROOT/shell/refurb-shell/src/system.rs"; then
+    ok "Cockpit network access still asks for the account password through pkexec"
+else
+    err "the Cockpit action no longer goes through the polkit agent"
+fi
+
+# Bluetooth: AVRCP absolute volume is defined by the earbuds. If PipeWire hands
+# the sink volume to the device, 5% can be as loud as 100% and the keys barely
+# do anything; applying it in software makes the setting mean what it says.
+if grep -q 'bluez5.enable-hw-volume = false' \
+       "$INC/etc/wireplumber/wireplumber.conf.d/52-refurb-bluetooth.conf"; then
+    ok "Bluetooth output takes the sink volume in software, not as a device step"
+else
+    err "Bluetooth volume can still be quantised or ignored by the earbuds"
+fi
+
 echo "== no offline packagekit update daemon or indexer is enabled"
 # Only the units passed to mask() count. Round 18's stale-mask cleanup loop
 # mentions unattended-upgrades.service on purpose (it removes the /dev/null

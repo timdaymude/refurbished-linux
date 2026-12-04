@@ -186,6 +186,83 @@ pub fn set_taskbar(alignment: Taskbar) -> io::Result<()> {
     write_pref("taskbar", alignment.id())
 }
 
+/// "Pin to Taskbar" from the launcher, and its undo.
+///
+/// The bar's pins are desktop entry ids. Two of them are marked in the image
+/// itself (`X-Refurb-Taskbar`), but a desktop entry under `/usr` or in a
+/// Flatpak export is not writable by the session, so the user's own choices
+/// live here as two plain lists of ids under `~/.config/reawakening/`. The bar
+/// and the launcher read the same computed list (`apps::taskbar_with`), which
+/// is why this is not a second pinning system: pinning from the launcher is
+/// exactly what the shipped pins do, and unpinning removes one of those too.
+fn read_list(name: &str) -> Vec<String> {
+    read_pref(name)
+        .map(|text| {
+            text.lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn write_list(name: &str, ids: &[String]) -> io::Result<()> {
+    let mut ids = ids.to_vec();
+    ids.sort();
+    ids.dedup();
+    write_pref(name, &ids.join("\n"))
+}
+
+pub fn taskbar_pinned() -> Vec<String> {
+    read_list("taskbar-pins")
+}
+
+pub fn taskbar_unpinned() -> Vec<String> {
+    read_list("taskbar-unpinned")
+}
+
+pub fn set_taskbar_pinned(ids: &[String]) -> io::Result<()> {
+    write_list("taskbar-pins", ids)
+}
+
+pub fn set_taskbar_unpinned(ids: &[String]) -> io::Result<()> {
+    write_list("taskbar-unpinned", ids)
+}
+
+/// The two lists after pinning `id`: it joins the pins and leaves the unpins.
+/// Pure, so the toggle can be tested without a home directory.
+pub fn pinned_after(pinned: &[String], unpinned: &[String], id: &str) -> (Vec<String>, Vec<String>) {
+    let mut pinned: Vec<String> = pinned
+        .iter()
+        .filter(|entry| entry.as_str() != id)
+        .cloned()
+        .collect();
+    pinned.push(id.to_string());
+    let unpinned = unpinned
+        .iter()
+        .filter(|entry| entry.as_str() != id)
+        .cloned()
+        .collect();
+    (pinned, unpinned)
+}
+
+/// The two lists after unpinning `id`.
+pub fn unpinned_after(pinned: &[String], unpinned: &[String], id: &str) -> (Vec<String>, Vec<String>) {
+    let pinned = pinned
+        .iter()
+        .filter(|entry| entry.as_str() != id)
+        .cloned()
+        .collect();
+    let mut unpinned: Vec<String> = unpinned
+        .iter()
+        .filter(|entry| entry.as_str() != id)
+        .cloned()
+        .collect();
+    unpinned.push(id.to_string());
+    (pinned, unpinned)
+}
+
 /// The Super-key choice is read by the session launcher before labwc starts,
 /// which is the only moment an XKB option can be applied.
 pub fn super_key() -> SuperKey {
@@ -245,6 +322,24 @@ mod tests {
         assert_eq!(Taskbar::from_text("center"), Taskbar::Center);
         // Anything unreadable keeps the Windows-like centred default.
         assert_eq!(Taskbar::from_text("nonsense"), Taskbar::Center);
+    }
+
+    #[test]
+    fn pinned_and_unpinned_move_the_same_application_between_lists() {
+        let start = Vec::new();
+        let (pinned, unpinned) = pinned_after(&start, &start, "org.videolan.VLC");
+        assert_eq!(pinned, vec!["org.videolan.VLC".to_string()]);
+        assert!(unpinned.is_empty());
+        // Pinning twice is one entry.
+        let (pinned, _) = pinned_after(&pinned, &unpinned, "org.videolan.VLC");
+        assert_eq!(pinned.len(), 1);
+        // Unpinning moves it across, and cancels an earlier unpin of the same
+        // application instead of leaving both.
+        let (pinned, unpinned) = unpinned_after(&pinned, &unpinned, "org.videolan.VLC");
+        assert!(pinned.is_empty());
+        assert_eq!(unpinned, vec!["org.videolan.VLC".to_string()]);
+        let (_, unpinned) = unpinned_after(&pinned, &unpinned, "org.videolan.VLC");
+        assert_eq!(unpinned.len(), 1);
     }
 
     #[test]

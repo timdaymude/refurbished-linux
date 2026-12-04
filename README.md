@@ -4,7 +4,7 @@
 
 A small, quick, browser-first operating system for computers that modern systems
 have left behind: dual-core, 2 GB of RAM, an old integrated GPU, a spinning disk.
-Version **0.3.0** (release r18.3, test image) — dark by default, with a bootable ISO that
+Version **0.3.0** (release r18.4, test image) — dark by default, with a bootable ISO that
 installs with the Calamares graphical installer and ships the Reawakening
 wallpapers.
 
@@ -41,6 +41,37 @@ icons, its own font, its own interaction model — running on top of the tiny
 ## Status: read this before trusting anything
 
 **Verified**
+
+- `reawakening-os-0.3.0-r18.4-amd64.iso` builds end to end and is
+  **1,349,664,768 bytes** with SHA256
+  (`85079586d503401445e2d83bff0e8e351bd76b95cf76755a0c0d6f2b55ea5032`). r18.4
+  makes the launcher show the machine instead of asking you to remember its
+  programs. Below the five untouched shortcuts (Brave, Files, Settings, Cockpit,
+  Terminal) there is now an **All Applications** heading and an alphabetical
+  grid of every installed graphical application — APT, Flatpak, and desktop
+  entries such as the ones Brave writes for an installed web app — each drawing
+  its own icon when the machine has one. Three rows of five fit at 1280×800 and
+  the wheel scrolls a row; only the rows on screen are drawn. The search field,
+  the shortcuts, the dark styling and the launch behaviour are unchanged; the
+  arrow keys move a highlighted tile (Enter starts it, the old "Enter opens the
+  best match" still applies when nothing is selected). Right-clicking a tile
+  offers **Open**, **Pin to Taskbar** / **Unpin from Taskbar** and **Add to
+  Desktop**; pinning writes the taskbar's existing list in
+  `~/.config/reawakening/taskbar-pins`, so there is no second pinning system.
+  A desktop entry created or removed while the launcher is open appears or
+  disappears without a restart, through the existing inotify watch — which was
+  also fixed to notice `~/.local/share/applications` being created for the
+  first time. Verified from the shipped ISO in QEMU at 2 GB of RAM: the grid
+  with 24 installed applications in alphabetical order and their real icons,
+  wheel scrolling, click and arrow-key + Enter launching, `term` filtering the
+  list and Enter opening Terminal, the pin menu writing `taskbar-pins` and the
+  bar growing the pinned icon, and a hand-made web-app entry appearing (25
+  installed, own icon) and disappearing live while the launcher was open;
+  `refurb-shell` sits at 60 MB with the launcher open and 1.5 GB of the 1,973 MB
+  stays available. `cargo test` 83 passed; `check-config.sh` is unchanged and
+  passes. Not proven: Brave's own *Install app* menu item (the entry was written
+  by hand in the same shape), SVG-only icons, and real 2 GB hardware — see
+  `docs/round-18-4.md`.
 
 - `reawakening-os-0.3.0-r18.3-amd64.iso` builds end to end and is
   **1,339,555,840 bytes** with SHA256

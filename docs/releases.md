@@ -30,6 +30,7 @@ full per-release report.
 | 0.3.0-r18.1 Craig regressions: stable centred taskbar, five-second notifications, Bluetooth repair, WirePlumber audio, unattended updates, 12-hour clock, archive menu, Text Editor **(prerelease)** | 1,317,634,048 | `8c982096f7e146857dfa6d7d17bb270bec93977bb3c15f8358e32bfd18f7a32a` | `v0.3.0-r18.1` — `reawakening-os-0.3.0-r18.1-amd64.iso` | none (release is the copy) |
 | 0.3.0-r18.2 the keyboard is held only while renaming, rename replaces the old name, the taskbar never left-aligns, per-application icons, desktop cut/copy/paste/trash/delete/properties, a launcher that always paints **(prerelease)** | 1,335,623,680 | `86dbfe8ccc4b22bb35285b5c236b4d340a3870265ac7d7a9fbf1e6e90a7e72e7` | `v0.3.0-r18.2` — `reawakening-os-0.3.0-r18.2-amd64.iso` | none (release is the copy) |
 | 0.3.0-r18.3 the polkit agent helper and fusermount3 are setuid again (administrator password dialogs and Flatpak installs), Bluetooth volume applied in software **(prerelease)** | 1,339,555,840 | `b17e4e06348e9c288467009d5515720d6b44253d32d18a0a3b09829d82a2790f` | `v0.3.0-r18.3` — `reawakening-os-0.3.0-r18.3-amd64.iso` | none (release is the copy) |
+| 0.3.0-r18.4 **All Applications** grid in the launcher: every installed app, alphabetical, real icons, scrolling, arrow-key selection, Pin/Unpin to Taskbar **(prerelease)** | 1,349,664,768 | `85079586d503401445e2d83bff0e8e351bd76b95cf76755a0c0d6f2b55ea5032` | `v0.3.0-r18.4` — `reawakening-os-0.3.0-r18.4-amd64.iso` | none (release is the copy) |
 
 ## Naming
 
@@ -43,6 +44,23 @@ applies to new images only.
 
 ## How each one was verified
 
+- **r18.4**: published as a prerelease with the ISO and its `.sha256` report.
+  Verified from the shipped ISO in QEMU (BIOS optical boot, **2048 MB**,
+  1280×800), driven over the serial console: the launcher's five shortcuts
+  unchanged, the **All Applications** grid with 24 installed applications in
+  alphabetical order and their own icons, three rows of five and a wheel that
+  scrolls one row, a query (`term`) filtering the catalogue, Enter starting the
+  selected tile after the arrow keys moved a highlight, a click starting
+  PCManFM from the grid, the right-click menu's **Pin to Taskbar** writing
+  `refurb-cockpit` to `~/.config/reawakening/taskbar-pins` and the bar growing
+  the Cockpit icon, **Unpin from Taskbar** removing it again, and a hand-made
+  web-app desktop entry (with its hicolor PNG) appearing in the open launcher
+  within a second as the 25th application and disappearing when the entry was
+  deleted. `free -m`: 1,973 MB total, 428 MB used, 1,544 MB available at idle;
+  `refurb-shell` RSS 60 MB. `cargo test` 83 passed; `check-config.sh` unchanged
+  and passing. Not proven: Brave's own *Install app* menu item (the entry was
+  written by hand in the same shape — see `round-18-4.md`), SVG-only icons, and
+  real 2 GB hardware.
 - **r18.3**: published as a prerelease with the ISO and its `.sha256` report.
   Verified from the shipped ISO in QEMU (BIOS optical boot, 1280×800): the three
   setuid modes in the image (`polkit-agent-helper-1`, `fusermount3`, `sudo` are

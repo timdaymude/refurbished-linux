@@ -3,6 +3,41 @@
 This is the list you should read before believing a claim about Reawakening
 OS. It is ordered by how much it could hurt.
 
+## Round 18.4: the launcher grid, and what it cannot promise
+
+- **Brave's own *Install app* menu item was not exercised.** Brave cannot be
+  driven through its tab and window UI in the build environment (a synthetic
+  pointer drops most clicks under TCG), so the entry such a menu item writes
+  was produced by hand over the serial console — a desktop entry in
+  `~/.local/share/applications` with `Exec=brave-browser --app=…` and an `Icon=`
+  name, plus a PNG in `hicolor/48x48/apps`. What is proven is that the shell
+  treats an entry of that shape like any other application, live, while the
+  launcher is open. If Brave ever writes its entry somewhere else, or points
+  `Icon=` at an SVG that exists only inside a theme, the grid shows the
+  Reawakening glyph instead of Brave's picture.
+- **Icon lookup finds PNGs, not the whole icon theme system.** An absolute
+  path, a `.png` name, or a name in `hicolor` under `~/.local/share/icons`,
+  Flatpak's exports, `/usr/share/icons` or `/usr/share/pixmaps` is found. SVG
+  icons fall back to the drawn glyph; there is no SVG renderer and no icon-theme
+  package in the image.
+- **The grid is only as complete as the desktop entries.** An application with
+  no `.desktop` file, or one marked `NoDisplay=true` or `Hidden=true`, is
+  correctly absent — that is the same rule every other menu uses. Terminal
+  programs that ship no entry are not listed.
+- **The catalogue watcher is new in this round.** The first
+  `~/.local/share/applications` (the one Brave creates) was invisible until the
+  launcher was reopened; the watcher now also watches each catalogue directory's
+  parent and re-adds its watches after every event. Verified in the guest by
+  creating and deleting an entry with the launcher open, but it is a fresh fix.
+- **Memory was measured in an emulator, not on a 2 GB laptop.** With the
+  launcher open on a 2048 MB guest the shell held 60 MB and the machine had
+  1.5 GB available; the icon cache is capped at 128 pictures and only drawn
+  tiles are loaded. The real proof is still Craig's Chromebook.
+- **Pin to Taskbar is pointer-only.** The launcher's right-click menu has no
+  keyboard equivalent, the same as the desktop's existing menus; unpinning an
+  application the image pins (`X-Refurb-Taskbar`) is possible and is remembered
+  in `taskbar-unpinned`.
+
 ## Round 18.3: the password dialog, the store, and the earbuds
 
 - **The administrator password dialog is fixed and verified; the store's

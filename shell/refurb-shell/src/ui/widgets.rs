@@ -1,7 +1,7 @@
 //! Shared controls. Every control is drawn by the shell and registers its own
 //! hit region, so input handling never has to know about layout.
 
-use tiny_skia::{Color, Pixmap, Rect};
+use tiny_skia::{Color, FilterQuality, Pixmap, PixmapPaint, Rect, Transform};
 
 use crate::text::{MEDIUM, REGULAR, SEMIBOLD};
 use crate::{icons, render, theme};
@@ -14,6 +14,9 @@ pub struct Ctx<'a> {
     pub pm: &'a mut Pixmap,
     pub hits: &'a mut Vec<(Rect, Action)>,
     pub hover: Option<(f32, f32)>,
+    /// The installed applications' own pictures, loaded on demand and kept
+    /// between frames (see `crate::icons::IconCache`).
+    pub icons: &'a mut crate::icons::IconCache,
 }
 
 impl<'a> Ctx<'a> {
@@ -94,6 +97,39 @@ impl<'a> Ctx<'a> {
 
     pub fn glyph(&mut self, g: icons::Glyph, r: Rect, color: Color, stroke: f32) {
         icons::draw(self.pm, g, r, color, stroke);
+    }
+
+    /// Draw an application's own icon (Flatpak, Brave web application, APT
+    /// package) into `r`, scaled to fit and centred. Returns false when the
+    /// machine has no picture for it, in which case the caller draws the
+    /// Reawakening glyph as it always did.
+    pub fn app_picture(&mut self, icon: &str, r: Rect) -> bool {
+        let px = r.width().round().clamp(8.0, 128.0) as u32;
+        let Some(picture) = self.icons.get(icon, px) else {
+            return false;
+        };
+        let (iw, ih) = (picture.width() as f32, picture.height() as f32);
+        if iw <= 0.0 || ih <= 0.0 {
+            return false;
+        }
+        // The picture is cached at the size of this box, so it is blitted 1:1
+        // at an integer position. (Scaling at paint time is not just slower:
+        // tiny-skia applies the transform about the pixmap's own origin, which
+        // put a scaled icon somewhere else on the screen entirely.)
+        let dx = (r.x() + (r.width() - iw) / 2.0).round() as i32;
+        let dy = (r.y() + (r.height() - ih) / 2.0).round() as i32;
+        self.pm.draw_pixmap(
+            dx,
+            dy,
+            picture.as_ref(),
+            &PixmapPaint {
+                quality: FilterQuality::Nearest,
+                ..PixmapPaint::default()
+            },
+            Transform::identity(),
+            None,
+        );
+        true
     }
 }
 

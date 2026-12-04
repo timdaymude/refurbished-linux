@@ -4,6 +4,9 @@
 //! whole set is resolution independent, needs no icon theme package and stays
 //! sharp on the low-resolution panels that old laptops actually have.
 
+use std::collections::HashMap;
+use std::path::PathBuf;
+
 use tiny_skia::{Color, FillRule, Paint, Path, PathBuilder, Pixmap, Shader, Transform};
 
 use crate::render::{circle, circle_stroke, fill_path, rect, round, round_stroke, stroke_path};
@@ -602,4 +605,118 @@ pub fn draw_battery(pm: &mut Pixmap, r: tiny_skia::Rect, color: Color, level: f3
             pm.fill_path(&p, &paint, FillRule::Winding, Transform::identity(), None);
         }
     }
+}
+
+/// The pictures an installed application brings with it.
+///
+/// The drawn set above is the fallback and the look of the shell itself, but a
+/// grid that lists *every* application needs the programs' own icons: a Flatpak
+/// from the store and a web application Brave installed both ship a PNG in
+/// `hicolor` (or point `Icon=` straight at a file). Those are read here once,
+/// scaled on the CPU and kept in a small cache — no icon-theme dependency, no
+/// cache daemon, and nothing is loaded for an application that is never drawn.
+pub struct IconCache {
+    /// Keyed by the `Icon=` value and the pixel size it was scaled to, because
+    /// a launcher tile and a list row want different sizes and scaling a
+    /// pixmap at paint time is both slower and, in tiny-skia, surprising.
+    images: HashMap<(String, u32), Option<Pixmap>>,
+}
+
+impl Default for IconCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl IconCache {
+    pub fn new() -> Self {
+        Self {
+            images: HashMap::new(),
+        }
+    }
+
+    /// The picture for a desktop entry's `Icon=` value, or `None` when the
+    /// machine has no picture for it (the caller draws its glyph instead).
+    /// `None` is cached too: a miss must not become a filesystem search per
+    /// frame.
+    pub fn get(&mut self, icon: &str, px: u32) -> Option<&Pixmap> {
+        let key = (icon.to_string(), px.clamp(8, 128));
+        if !self.images.contains_key(&key) {
+            // An unbounded cache would grow with every store page the user
+            // browsed. 128 entries is several screens of icons; past that the
+            // next frame reloads only what it shows.
+            if self.images.len() > 128 {
+                self.images.clear();
+            }
+            let picture = icon_path(icon).and_then(|path| load_icon(&path, key.1));
+            self.images.insert(key.clone(), picture);
+        }
+        self.images.get(&key).and_then(|image| image.as_ref())
+    }
+}
+
+/// Where an `Icon=` name lives on this system. Absolute paths (how Brave and
+/// some hand-made entries write it) are used as-is; names are looked up in the
+/// shared icon directories, in the sizes a launcher tile can actually use.
+fn icon_path(icon: &str) -> Option<PathBuf> {
+    let icon = icon.trim();
+    if icon.is_empty() || icon.ends_with(".svg") {
+        // SVG would need a whole renderer; the drawn glyph stands in.
+        return None;
+    }
+    if icon.starts_with('/') {
+        let path = PathBuf::from(icon);
+        return path.is_file().then_some(path);
+    }
+    if icon.ends_with(".png") {
+        let path = PathBuf::from(icon);
+        return path.is_file().then_some(path);
+    }
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = PathBuf::from(home);
+        roots.push(home.join(".local/share/icons"));
+        roots.push(home.join(".local/share/flatpak/exports/share/icons"));
+    }
+    if let Some(data) = std::env::var_os("XDG_DATA_HOME") {
+        roots.push(PathBuf::from(data).join("icons"));
+    }
+    roots.push(PathBuf::from("/var/lib/flatpak/exports/share/icons"));
+    roots.push(PathBuf::from("/usr/share/icons"));
+    roots.push(PathBuf::from("/usr/share/pixmaps"));
+    for root in roots {
+        // A bare file in the root covers `/usr/share/pixmaps` and Flatpak's
+        // exports layout.
+        let plain = root.join(format!("{icon}.png"));
+        if plain.is_file() {
+            return Some(plain);
+        }
+        for size in ["512x512", "256x256", "128x128", "64x64", "48x48", "32x32"] {
+            let large = root.join("hicolor").join(size).join("apps").join(format!("{icon}.png"));
+            if large.is_file() {
+                return Some(large);
+            }
+        }
+    }
+    None
+}
+
+fn load_icon(path: &std::path::Path, px: u32) -> Option<Pixmap> {
+    let image = image::ImageReader::open(path).ok()?.decode().ok()?;
+    // Scaled once, here, to the size the caller is about to draw it at: the
+    // picture is then blitted 1:1. At 40 px a cached icon is 6 KB, so a screen
+    // of them costs less than a wallpaper row.
+    let image = image.thumbnail(px, px).to_rgba8();
+    let (w, h) = image.dimensions();
+    let size = tiny_skia::IntSize::from_wh(w, h)?;
+    let mut data = Vec::with_capacity((w * h * 4) as usize);
+    // tiny-skia stores premultiplied RGBA; the decoder gives straight alpha.
+    for pixel in image.pixels() {
+        let a = pixel[3] as u32;
+        data.push(((pixel[0] as u32 * a + 127) / 255) as u8);
+        data.push(((pixel[1] as u32 * a + 127) / 255) as u8);
+        data.push(((pixel[2] as u32 * a + 127) / 255) as u8);
+        data.push(pixel[3]);
+    }
+    Pixmap::from_vec(data, size)
 }

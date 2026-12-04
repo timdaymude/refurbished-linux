@@ -93,13 +93,7 @@ pub fn watch(notify: impl Fn() + Send + 'static) {
             | WatchMask::MOVED_TO
             | WatchMask::MOVED_FROM
             | WatchMask::CLOSE_WRITE;
-        let mut watched = 0usize;
-        for dir in dirs() {
-            if dir.is_dir() && inotify.watches().add(&dir, mask).is_ok() {
-                watched += 1;
-            }
-        }
-        if watched == 0 {
+        if add_watches(&mut inotify, mask) == 0 {
             return;
         }
         let mut buffer = [0u8; 8192];
@@ -110,6 +104,14 @@ pub fn watch(notify: impl Fn() + Send + 'static) {
                         // One install writes several files; coalesce them into a
                         // single rescan.
                         std::thread::sleep(Duration::from_millis(250));
+                        // An application directory that did not exist when this
+                        // thread started — `~/.local/share/applications` on a
+                        // fresh account, or Flatpak's per-user export — has
+                        // just been created under a watched parent. Watch it
+                        // now, so the entries written into it a moment later
+                        // are seen as they appear rather than at the next
+                        // login.
+                        add_watches(&mut inotify, mask);
                         notify();
                         buffer = [0u8; 8192];
                     }
@@ -119,11 +121,7 @@ pub fn watch(notify: impl Fn() + Send + 'static) {
                 Err(_) => {
                     std::thread::sleep(Duration::from_secs(1));
                     if let Ok(mut fresh) = Inotify::init() {
-                        for dir in dirs() {
-                            if dir.is_dir() {
-                                let _ = fresh.watches().add(&dir, mask);
-                            }
-                        }
+                        add_watches(&mut fresh, mask);
                         inotify = fresh;
                     }
                 }
@@ -132,12 +130,56 @@ pub fn watch(notify: impl Fn() + Send + 'static) {
     });
 }
 
+fn add_watches(inotify: &mut inotify::Inotify, mask: inotify::WatchMask) -> usize {
+    let mut watched = 0usize;
+    for dir in watch_targets() {
+        if dir.is_dir() && inotify.watches().add(&dir, mask).is_ok() {
+            watched += 1;
+        }
+    }
+    watched
+}
+
+/// The directories to watch: every application directory, and its parent.
+///
+/// inotify cannot watch a directory that does not exist yet, and two of these
+/// routinely do not exist when a session starts: `~/.local/share/applications`
+/// on a new account, and Flatpak's per-user export directory. Watching the
+/// parent is what turns "Brave installed a web app" or "the store installed a
+/// Flatpak" into a visible entry without a logout; a parent event only costs a
+/// coalesced rescan, and the thread is asleep otherwise.
+fn watch_targets() -> Vec<PathBuf> {
+    watch_targets_for(&dirs())
+}
+
+fn watch_targets_for(dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for dir in dirs {
+        if let Some(parent) = dir.parent() {
+            out.push(parent.to_path_buf());
+        }
+        out.push(dir.clone());
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// Read every visible application, first definition wins (user dirs first).
 pub fn scan() -> Vec<App> {
+    scan_dirs(&dirs())
+}
+
+/// The same scan against an explicit directory list. One desktop entry id is
+/// one application even when several directories carry it (a user override of
+/// a system entry, or the same Flatpak exported twice), and `NoDisplay`/
+/// `Hidden` entries are left out, so the launcher's grid never shows a
+/// duplicate or something the system deliberately hides.
+pub(crate) fn scan_dirs(dirs: &[PathBuf]) -> Vec<App> {
     let mut seen: HashSet<String> = HashSet::new();
     let mut apps = Vec::new();
-    for dir in dirs() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
         };
         for entry in entries.flatten() {
@@ -387,12 +429,41 @@ pub fn matches_toplevel(app: &App, app_id: &str) -> bool {
     })
 }
 
-/// Applications pinned to the taskbar, in pin order.
-pub fn taskbar_pins(apps: &[App]) -> Vec<usize> {
+/// Application indices sorted by the name the launcher shows: case-insensitive
+/// alphabetical, with the desktop entry id breaking ties. `scan` already
+/// returns this order, but the launcher asks for it explicitly so the grid is
+/// alphabetical whatever catalogue it is handed (a headless render, a test).
+pub fn alphabetical(apps: &[App]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..apps.len()).collect();
+    order.sort_by(|a, b| {
+        let (left, right) = (&apps[*a], &apps[*b]);
+        left.name
+            .to_lowercase()
+            .cmp(&right.name.to_lowercase())
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    order
+}
+
+/// The taskbar's own list, with the user's choices applied: the two pins this
+/// image ships (`X-Refurb-Taskbar`) plus everything pinned from the launcher,
+/// minus everything unpinned from it. `pinned` and `unpinned` are desktop entry
+/// ids (see `crate::prefs`). The bar, the launcher's menu and the running
+/// windows all read this one list, so a pin made in the launcher is a pin on
+/// the bar — there is no second pinning system.
+pub fn taskbar_with(apps: &[App], pinned: &[String], unpinned: &[String]) -> Vec<usize> {
     let mut pins: Vec<(u8, usize)> = apps
         .iter()
         .enumerate()
-        .filter(|(_, app)| app.taskbar)
+        .filter(|(_, app)| {
+            // An explicit "unpin" wins over the image's own pin, so the user
+            // can take Brave off the bar; an explicit "pin" wins over the
+            // absence of one, so anything in the catalogue can be added.
+            if unpinned.iter().any(|id| id == &app.id) {
+                return false;
+            }
+            app.taskbar || pinned.iter().any(|id| id == &app.id)
+        })
         .map(|(index, app)| (app.pin.unwrap_or(u8::MAX), index))
         .collect();
     pins.sort();
@@ -439,6 +510,21 @@ mod tests {
     }
 
     #[test]
+    fn the_watcher_also_watches_parents_of_directories_that_do_not_exist_yet() {
+        let targets = watch_targets_for(&[
+            PathBuf::from("/home/u/.local/share/applications"),
+            PathBuf::from("/usr/share/applications"),
+        ]);
+        // The application directories themselves.
+        assert!(targets.contains(&PathBuf::from("/home/u/.local/share/applications")));
+        assert!(targets.contains(&PathBuf::from("/usr/share/applications")));
+        // ...and their parents, which exist even when the child does not; a
+        // first web app or a first per-user Flatpak creates the child.
+        assert!(targets.contains(&PathBuf::from("/home/u/.local/share")));
+        assert!(targets.contains(&PathBuf::from("/usr/share")));
+    }
+
+    #[test]
     fn a_flatpak_entry_matches_its_own_window() {
         let vlc = parse_desktop(
             "org.videolan.VLC",
@@ -464,9 +550,29 @@ mod tests {
         let brave = parse_desktop("brave-browser", BRAVE).unwrap();
         let other = parse_desktop("terminal", "[Desktop Entry]\nType=Application\nName=Terminal\nExec=foot\nX-Refurb-Pin=6\n").unwrap();
         let apps = vec![other, brave];
-        let pins = taskbar_pins(&apps);
+        let pins = taskbar_with(&apps, &[], &[]);
         assert_eq!(pins.len(), 1);
         assert_eq!(apps[pins[0]].name, "Brave");
+    }
+
+    #[test]
+    fn the_grid_order_is_alphabetical_whatever_the_catalogue_order() {
+        let names = ["Zebra", "vlc media player", "Brave", "archive manager", "Calculator"];
+        let apps: Vec<App> = names
+            .iter()
+            .map(|name| App {
+                id: name.to_lowercase().replace(' ', "-"),
+                name: name.to_string(),
+                exec: name.to_lowercase(),
+                ..Default::default()
+            })
+            .collect();
+        let order = alphabetical(&apps);
+        let sorted: Vec<&str> = order.iter().map(|i| apps[*i].name.as_str()).collect();
+        assert_eq!(
+            sorted,
+            vec!["archive manager", "Brave", "Calculator", "vlc media player", "Zebra"]
+        );
     }
 
     #[test]
@@ -526,5 +632,82 @@ mod tests {
         let hits = search(&apps, "se");
         assert_eq!(apps[hits[0]].name, "Settings");
         assert!(score(&mk("Brave", ""), "brave").unwrap() > score(&mk("Brave", ""), "rav").unwrap());
+    }
+
+    /// The launcher's grid is this scan, unchanged: sorted by visible name,
+    /// one entry per application, and nothing the system hides.
+    #[test]
+    fn the_catalogue_is_alphabetical_unique_and_visible_only() {
+        let base = std::env::temp_dir().join(format!("refurb-apps-{}", std::process::id()));
+        let system = base.join("system");
+        let user = base.join("user");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&system).unwrap();
+        std::fs::create_dir_all(&user).unwrap();
+        let write = |dir: &std::path::Path, file: &str, body: &str| {
+            std::fs::write(dir.join(file), body).unwrap();
+        };
+        write(
+            &system,
+            "zebra.desktop",
+            "[Desktop Entry]\nType=Application\nName=Zebra\nExec=zebra\n",
+        );
+        write(
+            &system,
+            "alpha.desktop",
+            "[Desktop Entry]\nType=Application\nName=alpha\nExec=alpha\n",
+        );
+        write(
+            &system,
+            "hidden.desktop",
+            "[Desktop Entry]\nType=Application\nName=Gone\nExec=gone\nNoDisplay=true\n",
+        );
+        write(
+            &system,
+            "removed.desktop",
+            "[Desktop Entry]\nType=Application\nName=Removed\nExec=gone\nHidden=true\n",
+        );
+        write(
+            &system,
+            "link.desktop",
+            "[Desktop Entry]\nType=Link\nName=Website\nURL=https://example.com\n",
+        );
+        // A user override of a system entry: one application, not two.
+        write(
+            &user,
+            "zebra.desktop",
+            "[Desktop Entry]\nType=Application\nName=Zebra Pro\nExec=zebra\n",
+        );
+
+        let apps = scan_dirs(&[user.clone(), system]);
+        let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, vec!["alpha", "Zebra Pro"], "sorted, unique, visible");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn taskbar_pins_follow_the_users_choice() {
+        let brave = parse_desktop("brave-browser", BRAVE).unwrap();
+        let plain = parse_desktop(
+            "org.videolan.VLC",
+            "[Desktop Entry]\nType=Application\nName=VLC media player\nExec=vlc\n",
+        )
+        .unwrap();
+        let apps = vec![brave, plain];
+        // Shipped pins only.
+        assert_eq!(taskbar_with(&apps, &[], &[]), vec![0]);
+        // Pinned from the launcher: the same list grows.
+        let pinned = vec!["org.videolan.VLC".to_string()];
+        assert_eq!(taskbar_with(&apps, &pinned, &[]), vec![0, 1]);
+        // Unpinned from the launcher: a shipped pin can be removed, and an
+        // explicit unpin of something never pinned changes nothing.
+        let unpinned = vec!["brave-browser".to_string()];
+        assert_eq!(taskbar_with(&apps, &[], &unpinned), Vec::<usize>::new());
+        // Unpinning the pinned-but-not-shipped application leaves the shipped
+        // pin exactly where it was.
+        assert_eq!(taskbar_with(&apps, &pinned, &pinned), vec![0]);
+        // ...and a shipped pin can be taken off the bar while the user's own
+        // pin stays.
+        assert_eq!(taskbar_with(&apps, &pinned, &unpinned), vec![1]);
     }
 }

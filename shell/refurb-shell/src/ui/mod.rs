@@ -150,6 +150,13 @@ pub enum Action {
     /// Open the launcher's right-click menu for an application.
     LauncherMenu(usize),
     LauncherMenuClose,
+    /// Scroll the All Applications grid by this many rows (negative is up).
+    LauncherScroll(i32),
+    /// Move the keyboard selection through the grid or the search results:
+    /// -1 / +1 is one application, -5 / +5 is a whole row of the grid.
+    LauncherMove(i32),
+    /// Pin this application to the taskbar, or unpin it if it is already there.
+    LauncherPin(usize),
     /// A taskbar icon: focus the running window, or start the application.
     LaunchPinned(usize),
     /// A click on a desktop icon (selects it, or opens it on a double click).
@@ -415,9 +422,19 @@ pub struct State {
     pub confirm_danger: bool,
     pub window: Option<WindowKind>,
     pub query: String,
+    /// First row of the All Applications grid that is on screen. Row steps, not
+    /// pixels: the grid never repaints a partly scrolled row, and a notch of a
+    /// wheel is one row.
+    pub launcher_scroll: usize,
+    /// The application the keyboard is on, as an index into `apps`.
+    pub launcher_sel: Option<usize>,
     pub focus: Focus,
     pub status: Status,
     pub apps: Vec<DesktopApp>,
+    /// `apps` in the order the launcher's All Applications grid shows them
+    /// (alphabetical by visible name), computed once per catalogue change so no
+    /// frame ever sorts or rebuilds the list.
+    pub app_order: Vec<usize>,
     pub pinned: Vec<usize>,
     /// Applications that stay on the taskbar while they are closed.
     pub taskbar: Vec<usize>,
@@ -465,9 +482,12 @@ impl Default for State {
             confirm_danger: false,
             window: None,
             query: String::new(),
+            launcher_scroll: 0,
+            launcher_sel: None,
             focus: Focus::None,
             status: Status::default(),
             apps: Vec::new(),
+            app_order: Vec::new(),
             pinned: Vec::new(),
             taskbar: Vec::new(),
             web: Vec::new(),
@@ -531,6 +551,8 @@ pub fn read_status() -> Status {
 pub struct App {
     pub st: State,
     pub text: TextEngine,
+    /// The applications' own icons, kept between frames.
+    pub icons: icons::IconCache,
 }
 
 impl App {
@@ -538,6 +560,7 @@ impl App {
         let mut app = Self {
             st: State::default(),
             text: TextEngine::new(),
+            icons: icons::IconCache::new(),
         };
         app.st.wallpaper = wallpaper::restore();
         app.st.wallpapers = wallpaper::catalog();
@@ -554,8 +577,15 @@ impl App {
 
     pub fn reload_apps(&mut self) {
         self.st.apps = apps::scan();
+        self.st.app_order = apps::alphabetical(&self.st.apps);
         self.st.pinned = apps::pinned(&self.st.apps);
-        self.st.taskbar = apps::taskbar_pins(&self.st.apps);
+        // The bar's list is the image's own pins plus the user's, which the
+        // launcher writes from its right-click menu. One list serves both.
+        self.st.taskbar = apps::taskbar_with(
+            &self.st.apps,
+            &prefs::taskbar_pinned(),
+            &prefs::taskbar_unpinned(),
+        );
         self.st.web = self
             .st
             .apps
@@ -618,9 +648,21 @@ impl App {
         self.st.wallpapers = wallpaper::catalog();
     }
 
-    /// Launcher results for the current query.
-    pub fn launcher_results(&self) -> Vec<usize> {
-        apps::search(&self.st.apps, &self.st.query)
+    /// The applications the launcher's keyboard selection walks through, in
+    /// the order they are drawn: the whole catalogue in the alphabetical grid
+    /// (`apps::scan` sorts it), or the ranked search results once something has
+    /// been typed. The picker walks the same list so Enter adds what the
+    /// highlight is on.
+    pub fn launcher_order(&self) -> Vec<usize> {
+        if self.st.query.is_empty() && !self.st.picking {
+            if self.st.app_order.len() == self.st.apps.len() {
+                self.st.app_order.clone()
+            } else {
+                apps::alphabetical(&self.st.apps)
+            }
+        } else {
+            apps::search(&self.st.apps, &self.st.query)
+        }
     }
 
     pub fn render(&mut self, surface: Surface, w: u32, h: u32) -> (Pixmap, Vec<(Rect, Action)>) {
@@ -645,6 +687,7 @@ impl App {
                 pm: &mut pm,
                 hits: &mut hits,
                 hover: st.hover,
+                icons: &mut self.icons,
             };
             match surface {
                 // The wallpaper is painted by the fill above. The primary

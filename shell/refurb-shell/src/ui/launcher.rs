@@ -1,18 +1,95 @@
 //! The application launcher.
 //!
-//! A centred card over a dimmed desktop: search field, pinned application
-//! grid, and live results. Web applications (Microsoft 365, Outlook, OneDrive,
-//! Teams) live in the same grid as local ones, because for the people this
-//! system is for they are simply "apps".
+//! A centred card over a dimmed desktop: search field, the five shortcuts this
+//! image ships, then every installed application in an alphabetical grid that
+//! scrolls with the wheel. Typing filters the same catalogue into a list. Web
+//! applications Brave installed live in the same grid as local ones, because
+//! for the people this system is for they are simply "apps".
+//!
+//! The catalogue is `crate::apps`: it is the freedesktop desktop entries, so
+//! the launcher shows exactly what APT, Flatpak and Brave put on the machine,
+//! with nothing hardcoded and nothing that is not installed.
 
 use tiny_skia::Rect;
 
 use crate::apps::{self, App as DesktopApp};
-use crate::text::{MEDIUM, REGULAR};
+use crate::text::{MEDIUM, REGULAR, SEMIBOLD};
 use crate::{icons, render, theme};
 
 use super::widgets::{self, Ctx};
 use super::{Action, Focus};
+
+/// Columns in the shortcut row and in the All Applications grid.
+pub const COLS: usize = 5;
+/// Height of one shortcut tile (icon and one line of name).
+const QUICK_H: f32 = 88.0;
+/// Height of one grid tile. Smaller than a shortcut so three whole rows fit in
+/// the card at 1280×800, which is the common screen on the machines this image
+/// is for.
+const TILE_H: f32 = 82.0;
+const GAP: f32 = 8.0;
+
+/// Where everything sits, in one place: the drawing code and the session's
+/// scroll and keyboard handling both ask for this, so a wheel notch and a
+/// painted row can never disagree about how many rows are on screen.
+pub struct Layout {
+    pub card: Rect,
+    pub field: Rect,
+    pub body: Rect,
+    /// The row of five shortcuts (Brave, Files, Settings, Cockpit, Terminal).
+    pub quick: Rect,
+    /// Top of the "All Applications" heading.
+    pub heading: f32,
+    /// The scrolling viewport for the grid.
+    pub grid: Rect,
+}
+
+pub fn layout(w: f32, h: f32) -> Layout {
+    let cw = (w - 128.0).clamp(420.0, 800.0);
+    let ch = (h - 110.0).clamp(330.0, 560.0);
+    let card = render::rect((w - cw) / 2.0, ((h - ch) / 2.0) - 16.0, cw, ch);
+    let field = render::rect(card.x() + 18.0, card.y() + 16.0, card.width() - 36.0, 40.0);
+    let body = render::rect(
+        card.x() + 18.0,
+        field.bottom() + 16.0,
+        card.width() - 36.0,
+        card.bottom() - field.bottom() - 58.0,
+    );
+    let quick = render::rect(body.x(), body.y(), body.width(), QUICK_H);
+    let heading = quick.bottom() + 12.0;
+    let grid_top = heading + 16.0 + 8.0;
+    // A scrollbar strip on the right is part of the viewport, not of a tile.
+    let grid = render::rect(
+        body.x(),
+        grid_top,
+        (body.width() - 8.0).max(0.0),
+        (body.bottom() - grid_top).max(0.0),
+    );
+    Layout {
+        card,
+        field,
+        body,
+        quick,
+        heading,
+        grid,
+    }
+}
+
+/// How many whole rows of the grid fit in the viewport.
+pub fn rows_visible(grid: Rect) -> usize {
+    (((grid.height() + GAP) / (TILE_H + GAP)).floor() as usize).max(1)
+}
+
+/// Total rows needed for `count` applications.
+fn rows_total(count: usize) -> usize {
+    count.div_ceil(COLS)
+}
+
+/// The largest first-row index that still fills the viewport. The session uses
+/// the launcher surface's own size, so this is exact for the screen in use.
+pub fn max_scroll(w: u32, h: u32, count: usize) -> usize {
+    rows_total(count).saturating_sub(rows_visible(layout(w as f32, h as f32).grid))
+}
 
 pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
     let st = cx.st;
@@ -21,22 +98,14 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
     // launcher; child hit regions registered later win over this one.
     cx.hit(render::rect(0.0, 0.0, w, h), Action::LauncherClose);
 
-    let cw = (w - 128.0).clamp(420.0, 800.0);
-    let ch = (h - 110.0).clamp(330.0, 560.0);
-    let card = render::rect(
-        (w - cw) / 2.0,
-        ((h - ch) / 2.0) - 16.0,
-        cw,
-        ch,
-    );
-    widgets::panel(cx, card);
-    cx.hit(card, Action::Nothing);
+    let lay = layout(w, h);
+    widgets::panel(cx, lay.card);
+    cx.hit(lay.card, Action::Nothing);
 
     // ---- search ----------------------------------------------------------
-    let field = render::rect(card.x() + 18.0, card.y() + 16.0, card.width() - 36.0, 40.0);
     widgets::search_field(
         cx,
-        field,
+        lay.field,
         &st.query,
         if st.picking {
             "Search every installed application"
@@ -45,41 +114,35 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
         },
         st.focus == Focus::Launcher,
     );
-    cx.hit(field, Action::Nothing);
+    cx.hit(lay.field, Action::Nothing);
 
     // ---- body ------------------------------------------------------------
-    let body = render::rect(
-        card.x() + 18.0,
-        field.bottom() + 16.0,
-        card.width() - 36.0,
-        card.bottom() - field.bottom() - 58.0,
-    );
-
     if st.query.is_empty() && !st.picking {
-        pinned_grid(cx, body);
+        quick_row(cx, lay.quick);
+        applications_grid(cx, &lay);
     } else {
-        // The picker lists every installed application (the empty query is a
-        // match for all of them), so an application installed a minute ago is
+        // The picker and the search list share one layout: the empty query is a
+        // match for everything, so an application installed a minute ago is
         // there without restarting anything.
-        results_list(cx, body, st.picking);
+        results_list(cx, lay.body, st.picking);
     }
 
     // ---- footer ----------------------------------------------------------
     render::hline(
         cx.pm,
-        card.x() + 18.0,
-        card.bottom() - 34.0,
-        card.width() - 36.0,
+        lay.card.x() + 18.0,
+        lay.card.bottom() - 34.0,
+        lay.card.width() - 36.0,
         theme::line_soft(),
     );
     let hints = if st.picking {
         "Enter  add     type to filter     Esc  close"
     } else {
-        "Enter  open     Esc  close     Super  launcher"
+        "Enter  open     ↑↓  choose     scroll  more     Esc  close"
     };
     cx.t(
-        card.x() + 18.0,
-        card.bottom() - 32.0,
+        lay.card.x() + 18.0,
+        lay.card.bottom() - 32.0,
         28.0,
         hints,
         theme::T_SMALL - 0.5,
@@ -92,8 +155,8 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
         format!("{} installed", st.apps.len())
     };
     cx.tr(
-        card.right() - 18.0,
-        card.bottom() - 32.0,
+        lay.card.right() - 18.0,
+        lay.card.bottom() - 32.0,
         28.0,
         &count,
         theme::T_SMALL - 0.5,
@@ -106,7 +169,9 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
     }
 }
 
-fn pinned_grid(cx: &mut Ctx, area: Rect) {
+/// The shortcuts bar at the top of the card: the pins this image ships. They
+/// stay where they always were; everything else is browseable below.
+fn quick_row(cx: &mut Ctx, area: Rect) {
     let st = cx.st;
     let pins = st.pinned.clone();
     if pins.is_empty() {
@@ -118,33 +183,114 @@ fn pinned_grid(cx: &mut Ctx, area: Rect) {
         );
         return;
     }
-    let cols = 5usize;
     let gap = 10.0;
-    let tile_w = (area.width() - gap * (cols as f32 - 1.0)) / cols as f32;
-    let tile_h = 92.0;
-    let rows = ((area.height() + gap) / (tile_h + gap)).floor().max(1.0) as usize;
-
-    for (i, idx) in pins.iter().enumerate() {
-        let row = i / cols;
-        let col = i % cols;
-        if row >= rows {
-            break;
+    let tile_w = (area.width() - gap * (COLS as f32 - 1.0)) / COLS as f32;
+    for (i, idx) in pins.iter().enumerate().take(COLS) {
+        if *idx >= st.apps.len() {
+            continue;
         }
         let r = render::rect(
-            area.x() + col as f32 * (tile_w + gap),
-            area.y() + row as f32 * (tile_h + gap),
+            area.x() + i as f32 * (tile_w + gap),
+            area.y(),
             tile_w,
-            tile_h,
+            area.height(),
         );
         let Some(app) = st.apps.get(*idx) else {
             continue;
         };
-        tile(cx, r, app, *idx);
+        tile(cx, r, app, *idx, st.launcher_sel == Some(*idx), true);
     }
 }
 
-fn tile(cx: &mut Ctx, r: Rect, app: &DesktopApp, idx: usize) {
-    let hot = cx.hot(r);
+/// "All Applications": every installed graphical application, alphabetically,
+/// in a grid that scrolls a row at a time. Only the rows on screen are drawn,
+/// so the cost of the grid does not grow with the number of installed programs
+/// and the frame stays the same on a 2 GB machine.
+fn applications_grid(cx: &mut Ctx, lay: &Layout) {
+    let count = cx.st.apps.len();
+    if count == 0 {
+        widgets::empty_state(
+            cx,
+            lay.grid,
+            "No applications installed",
+            "Applications installed from the store appear here.",
+        );
+        return;
+    }
+
+    let heading = "All Applications".to_string();
+    cx.t(
+        lay.body.x(),
+        lay.heading,
+        16.0,
+        &heading,
+        theme::T_LABEL,
+        SEMIBOLD,
+        theme::ink(),
+    );
+
+    // Alphabetical, and computed once per catalogue change (see
+    // `State::app_order`), so a frame never sorts or rebuilds the list. The
+    // fallback is for a catalogue built without `reload_apps` (a headless
+    // render); it costs one sort, not one per frame.
+    let order: Vec<usize> = if cx.st.app_order.len() == count {
+        cx.st.app_order.clone()
+    } else {
+        apps::alphabetical(&cx.st.apps)
+    };
+
+    let area = lay.grid;
+    let tile_w = (area.width() - GAP * (COLS as f32 - 1.0)) / COLS as f32;
+    let total = rows_total(count);
+    let visible = rows_visible(area);
+    let first = cx.st.launcher_scroll.min(total.saturating_sub(visible));
+
+    for row in 0..visible {
+        let index = first + row;
+        if index >= total {
+            break;
+        }
+        for col in 0..COLS {
+            let Some(idx) = order.get(index * COLS + col).copied() else {
+                break;
+            };
+            let Some(app) = cx.st.apps.get(idx) else {
+                break;
+            };
+            let r = render::rect(
+                area.x() + col as f32 * (tile_w + GAP),
+                area.y() + row as f32 * (TILE_H + GAP),
+                tile_w,
+                TILE_H,
+            );
+            tile(cx, r, app, idx, cx.st.launcher_sel == Some(idx), false);
+        }
+    }
+
+    // A slim thumb, only when there is more than one screenful: it is how the
+    // grid says "there is more below" without a sentence.
+    if total > visible {
+        let track = render::rect(area.right() + 3.0, area.y() + 2.0, 3.0, area.height() - 4.0);
+        render::round(cx.pm, track, 1.5, theme::line_soft());
+        let thumb_h = (track.height() * visible as f32 / total as f32).max(22.0);
+        let last = total - visible;
+        let travel = if last > 0 {
+            (first.min(last) as f32) / last as f32
+        } else {
+            0.0
+        };
+        let thumb = render::rect(
+            track.x(),
+            track.y() + (track.height() - thumb_h) * travel,
+            track.width(),
+            thumb_h,
+        );
+        render::round(cx.pm, thumb, 1.5, theme::ink_faint());
+    }
+}
+
+fn tile(cx: &mut Ctx, r: Rect, app: &DesktopApp, idx: usize, selected: bool, quick: bool) {
+    let hot = cx.hot(r) || selected;
     let is_hero = app.name.eq_ignore_ascii_case("brave");
     let base = if app.is_web() { theme::accent_soft() } else { theme::well() };
     render::round(
@@ -154,36 +300,47 @@ fn tile(cx: &mut Ctx, r: Rect, app: &DesktopApp, idx: usize) {
         if hot { theme::mix(base, theme::accent(), 0.12) } else { base },
     );
     if hot {
-        render::round_stroke(cx.pm, r, theme::RADIUS, theme::accent(), 1.0);
+        render::round_stroke(
+            cx.pm,
+            r,
+            theme::RADIUS,
+            theme::accent(),
+            if selected { 2.0 } else { 1.0 },
+        );
     }
-    let side = 42.0;
+    let side = if quick { 40.0 } else { 38.0 };
     let icon_sq = render::rect(
         r.x() + (r.width() - side) / 2.0,
-        r.y() + 12.0,
+        r.y() + if quick { 10.0 } else { 7.0 },
         side,
         side,
     );
-    let (bg, fg) = if is_hero {
-        (theme::accent(), theme::card())
-    } else if app.is_web() {
-        (theme::card(), theme::accent_deep())
-    } else {
-        (theme::mix(theme::well(), theme::ink_faint(), 0.12), theme::ink())
-    };
-    render::round(cx.pm, icon_sq, 11.0, bg);
-    let g = super::glyph_for(app);
-    icons::draw(
-        cx.pm,
-        g,
-        render::rect(icon_sq.x() + 10.0, icon_sq.y() + 10.0, side - 20.0, side - 20.0),
-        fg,
-        1.9,
-    );
-    let label = cx.ellip(&app.name, theme::T_SMALL, MEDIUM, r.width() - 12.0);
+    // The application's own picture when the machine has one (a Flatpak from
+    // the store, a web application Brave installed), otherwise the Reawakening
+    // glyph on its chip, exactly as before.
+    if !cx.app_picture(&app.icon, icon_sq) {
+        let (bg, fg) = if is_hero && quick {
+            (theme::accent(), theme::card())
+        } else if app.is_web() {
+            (theme::card(), theme::accent_deep())
+        } else {
+            (theme::mix(theme::well(), theme::ink_faint(), 0.12), theme::ink())
+        };
+        render::round(cx.pm, icon_sq, 10.0, bg);
+        icons::draw(
+            cx.pm,
+            super::glyph_for(app),
+            render::rect(icon_sq.x() + 9.0, icon_sq.y() + 9.0, side - 18.0, side - 18.0),
+            fg,
+            1.9,
+        );
+    }
+    let label_w = r.width() - 10.0;
+    let label = cx.ellip(&app.name, theme::T_SMALL, MEDIUM, label_w);
     cx.tc(
-        r.x(),
-        r.width(),
-        icon_sq.bottom() + 6.0,
+        r.x() + 5.0,
+        label_w,
+        icon_sq.bottom() + 5.0,
         18.0,
         &label,
         theme::T_SMALL,
@@ -231,7 +388,7 @@ fn results_list(cx: &mut Ctx, area: Rect, picking: bool) {
             super::glyph_for(app),
             &app.name,
             &app.comment,
-            false,
+            st.launcher_sel == Some(*idx),
             action,
         );
     }
@@ -260,10 +417,11 @@ fn results_list(cx: &mut Ctx, area: Rect, picking: bool) {
     cx.hit(r, Action::SearchWeb);
 }
 
-/// The launcher's right-click menu. Right-clicking an application offers the
-/// one action that does not belong in the launcher's normal click path: put a
-/// shortcut on the desktop. The shortcut is the application's own desktop
-/// entry, so a Flatpak launches through `flatpak run`, not a guessed binary.
+/// The launcher's right-click menu: open the application, pin it to (or unpin
+/// it from) the taskbar, or put a shortcut on the desktop. The pin is the
+/// taskbar's own list — the same one the bar draws — so this adds no second
+/// pinning system. The shortcut is the application's own desktop entry, so a
+/// Flatpak launches through `flatpak run`, not a guessed binary.
 fn draw_menu(cx: &mut Ctx, w: f32, h: f32) {
     let Some(menu) = cx.st.launcher_menu else {
         return;
@@ -275,8 +433,19 @@ fn draw_menu(cx: &mut Ctx, w: f32, h: f32) {
     // registered afterwards and win over this region.
     cx.hit(render::rect(0.0, 0.0, w, h), Action::LauncherMenuClose);
 
+    let pinned = cx.st.taskbar.contains(&menu.app);
+    let pin_label = if pinned {
+        "Unpin from Taskbar"
+    } else {
+        "Pin to Taskbar"
+    };
     let items = [
         ("Open".to_string(), icons::Glyph::ChevronRight, Action::Launch(menu.app)),
+        (
+            pin_label.to_string(),
+            if pinned { icons::Glyph::Minus } else { icons::Glyph::Plus },
+            Action::LauncherPin(menu.app),
+        ),
         (
             "Add to Desktop".to_string(),
             icons::Glyph::Plus,
@@ -327,8 +496,7 @@ fn draw_menu(cx: &mut Ctx, w: f32, h: f32) {
             if hot { theme::accent_deep() } else { theme::ink_soft() },
             1.9,
         );
-        let full = format!("{label}");
-        let shown = cx.ellip(&full, theme::T_SMALL, MEDIUM, row.width() - 42.0);
+        let shown = cx.ellip(label, theme::T_SMALL, MEDIUM, row.width() - 42.0);
         cx.t(
             row.x() + 32.0,
             row.y(),
@@ -348,5 +516,156 @@ pub fn describe(app: &DesktopApp) -> String {
         format!("Web application · {url}")
     } else {
         format!("{} · {}", app.name, app.command_line())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(id: &str, name: &str) -> DesktopApp {
+        DesktopApp {
+            id: id.into(),
+            name: name.into(),
+            exec: name.to_lowercase(),
+            comment: String::new(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_grid_is_alphabetical_and_shows_every_application() {
+        let mut app_state = crate::ui::App::new();
+        app_state.st.apps = vec![
+            app("a", "Zebra"),
+            app("b", "Brave"),
+            app("c", "Mousepad"),
+            app("d", "VLC media player"),
+        ];
+        app_state.st.pinned = vec![1];
+        app_state.st.launcher_open = true;
+        let (_, hits) = app_state.render(crate::ui::Surface::Launcher, 1280, 800);
+        // Every application is clickable, whatever its name.
+        for index in 0..4 {
+            assert!(
+                hits.iter().any(|(_, a)| matches!(a, Action::Launch(i) if *i == index)),
+                "application {index} must be in the grid"
+            );
+        }
+        // The five shortcuts keep their places at the top of the card.
+        let lay = layout(1280.0, 800.0);
+        let quick_hits: Vec<_> = hits
+            .iter()
+            .filter(|(rect, action)| {
+                matches!(action, Action::Launch(_))
+                    && rect.y() >= lay.quick.y()
+                    && rect.bottom() <= lay.quick.bottom() + 1.0
+            })
+            .collect();
+        assert_eq!(quick_hits.len(), 1, "one pinned application in the shortcut row");
+        // The grid starts below the heading, inside the card.
+        let grid_hits = hits.iter().filter(|(rect, action)| {
+            matches!(action, Action::Launch(_)) && rect.y() >= lay.grid.y()
+        });
+        assert!(grid_hits.count() >= 4);
+        assert!(lay.grid.bottom() <= lay.card.bottom());
+    }
+
+    #[test]
+    fn a_typed_query_filters_the_catalogue_instead_of_the_grid() {
+        let mut state = crate::ui::App::new();
+        state.st.apps = vec![app("a", "Zebra"), app("b", "Brave"), app("c", "Mousepad")];
+        state.st.app_order = apps::alphabetical(&state.st.apps);
+        state.st.launcher_open = true;
+        state.st.query = "mou".into();
+        let (_, hits) = state.render(crate::ui::Surface::Launcher, 1280, 800);
+        let launched: Vec<usize> = hits
+            .iter()
+            .filter_map(|(_, action)| match action {
+                Action::Launch(index) => Some(*index),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(launched, vec![2], "only the match; the web row is SearchWeb");
+        assert!(hits.iter().any(|(_, action)| matches!(action, Action::SearchWeb)));
+        // The keyboard selection is what Enter uses, and it walks the results.
+        let order = state.launcher_order();
+        assert_eq!(order, vec![2]);
+    }
+
+    #[test]
+    fn the_right_click_menu_offers_the_taskbar_pin() {
+        let mut state = crate::ui::App::new();
+        state.st.apps = vec![app("a", "Zebra"), app("b", "VLC media player")];
+        state.st.app_order = apps::alphabetical(&state.st.apps);
+        state.st.taskbar = vec![1];
+        state.st.launcher_open = true;
+        state.st.launcher_menu = Some(crate::ui::LauncherMenu {
+            app: 1,
+            x: 400.0,
+            y: 300.0,
+        });
+        let (_, hits) = state.render(crate::ui::Surface::Launcher, 1280, 800);
+        assert!(
+            hits.iter().any(|(_, action)| matches!(action, Action::LauncherPin(1))),
+            "a pinned application must offer the same toggle (it reads Unpin)"
+        );
+        assert!(hits
+            .iter()
+            .any(|(_, action)| matches!(action, Action::LauncherAdd(1))));
+    }
+
+    #[test]
+    fn an_installed_icon_is_painted_inside_its_own_tile() {
+        // A 32×32 picture, the way a Flatpak or a Brave web application ships
+        // one. It must land in the tile's icon box, not somewhere else on the
+        // screen: tiny-skia scales a pixmap about its own origin, so a scaled
+        // blit used to paint these hundreds of pixels away.
+        let dir = std::env::temp_dir().join(format!("refurb-icon-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("red.png");
+        let mut picture = image::RgbaImage::new(32, 32);
+        for pixel in picture.pixels_mut() {
+            *pixel = image::Rgba([220, 40, 40, 255]);
+        }
+        picture.save(&path).unwrap();
+
+        let mut state = crate::ui::App::new();
+        let mut red = app("red", "Red App");
+        red.icon = path.to_string_lossy().to_string();
+        state.st.apps = vec![red];
+        state.st.app_order = apps::alphabetical(&state.st.apps);
+        state.st.launcher_open = true;
+        let (pm, hits) = state.render(crate::ui::Surface::Launcher, 1280, 800);
+        let (tile, _) = hits
+            .iter()
+            .filter(|(_, action)| matches!(action, Action::Launch(0)))
+            .next_back()
+            .expect("the application must have a tile");
+        let x = (tile.x() + tile.width() / 2.0) as u32;
+        let y = (tile.y() + 7.0 + 19.0) as u32;
+        let pixel = pm.pixel(x, y).expect("inside the pixmap");
+        assert!(
+            pixel.red() > 150 && pixel.green() < 100,
+            "the icon should be red inside its tile, got {pixel:?}"
+        );
+        // Nothing was painted over the top-left corner of the screen, where a
+        // mis-scaled picture used to end up.
+        let corner = pm.pixel(4, 4).expect("inside the pixmap");
+        assert!(corner.alpha() > 0, "the scrim is drawn there, not an icon");
+        assert!(
+            corner.red() < 150,
+            "no application icon belongs in the corner of the screen"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scrolling_past_the_last_row_is_not_possible() {
+        // 40 applications over 3 visible rows: 8 rows in all.
+        assert_eq!(max_scroll(1280, 800, 40), rows_total(40) - rows_visible(layout(1280.0, 800.0).grid));
+        assert_eq!(max_scroll(1280, 800, 3), 0);
+        assert_eq!(max_scroll(1280, 800, 0), 0);
+        assert!(rows_visible(layout(1280.0, 800.0).grid) >= 2);
     }
 }

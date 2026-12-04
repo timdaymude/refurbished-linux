@@ -45,7 +45,9 @@ pub fn seed(app: &mut App) {
         name: name.into(),
         comment: comment.into(),
         exec: exec.into(),
-        pin: Some(pin),
+        // No pin is "no shortcut", not "shortcut number zero": the preview's
+        // catalogue is the same shape as the real one.
+        pin: (pin > 0).then_some(pin),
         ..Default::default()
     };
     let web = |id: &str, name: &str, comment: &str, url: &str, pin: u8| DesktopApp {
@@ -69,7 +71,13 @@ pub fn seed(app: &mut App) {
         web("onedrive", "OneDrive", "Your files in the cloud", "https://onedrive.live.com", 8),
         web("teams", "Teams", "Meetings and chat", "https://teams.microsoft.com", 9),
         mk("refurb-calculator", "Calculator", "Do quick sums", "galculator", 10),
+        mk("org.xfce.mousepad", "Mousepad", "A simple text editor", "mousepad", 0),
+        mk("xarchiver", "Archive Manager", "Open and create archives", "xarchiver", 0),
+        mk("org.videolan.VLC", "VLC media player", "Play anything", "vlc", 0),
+        mk("refurb-store", "App Store", "Install more applications", "refurb-store", 0),
+        mk("refurb-install", "Install Reawakening OS", "Put this system on the disk", "refurb-install", 0),
     ];
+    app.st.app_order = crate::apps::alphabetical(&app.st.apps);
     app.st.pinned = crate::apps::pinned(&app.st.apps);
     // The two taskbar pins stay on the bar whether the applications run or not.
     app.st.taskbar = vec![0, 1];

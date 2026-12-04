@@ -29,8 +29,8 @@ first move, and everything else one keystroke or one click away.
 
 - the 34 px top bar: identity mark, clock, network, Bluetooth, volume, battery,
   quick-settings button;
-- the launcher: search over installed `.desktop` entries, pinned favourites,
-  category rows, keyboard-first, no animation;
+- the launcher: search over installed `.desktop` entries, five shortcuts, an
+  alphabetical **All Applications** grid, keyboard-first, no animation;
 - quick settings: Wi-Fi list with inline password entry, Bluetooth device list,
   volume, brightness, lock and power;
 - the Software window: search-as-you-type over the Debian catalogue, installed

@@ -1257,6 +1257,14 @@ impl Session {
                 self.app.st.quick_open = false;
                 self.app.st.focus = Focus::Launcher;
                 self.app.st.query.clear();
+                self.app.st.launcher_scroll = 0;
+                self.app.st.launcher_sel = None;
+                // Opening the launcher is a cheap, on-demand rescan: whatever
+                // was installed while the shell was not watching a directory
+                // (or before this session started) is there when the list is
+                // looked at. This is not a timer; inotify still carries the
+                // live case.
+                self.app.reload_apps();
             }
             Action::LauncherClose => {
                 self.app.st.launcher_open = false;
@@ -1268,9 +1276,71 @@ impl Session {
                 if self.app.st.query.chars().count() < 64 {
                     self.app.st.query.push(c);
                 }
+                // A new query is a new list; the keyboard starts at its top.
+                self.app.st.launcher_sel = None;
+                self.app.st.launcher_scroll = 0;
             }
             Action::LauncherBackspace => {
                 self.app.st.query.pop();
+                self.app.st.launcher_sel = None;
+                self.app.st.launcher_scroll = 0;
+            }
+            Action::LauncherScroll(delta) => {
+                // Only the All Applications grid scrolls; the search list is
+                // short by nature and the picker has no grid. The clamp comes
+                // from the launcher's own layout, so a wheel notch can never
+                // scroll the grid past its last row.
+                if self.app.st.query.is_empty() && !self.app.st.picking {
+                    let (w, h) = self.launcher_size();
+                    let max = ui::launcher::max_scroll(w, h, self.app.st.apps.len()) as i32;
+                    let next = self.app.st.launcher_scroll as i32 + delta;
+                    self.app.st.launcher_scroll = next.clamp(0, max) as usize;
+                }
+            }
+            Action::LauncherMove(delta) => {
+                let order = self.app.launcher_order();
+                if order.is_empty() {
+                    self.app.st.launcher_sel = None;
+                } else {
+                    let current = self
+                        .app
+                        .st
+                        .launcher_sel
+                        .and_then(|app| order.iter().position(|index| *index == app));
+                    let last = order.len() as isize - 1;
+                    let next = match current {
+                        Some(position) => (position as isize + delta as isize).clamp(0, last),
+                        // First press with nothing selected starts at the near
+                        // edge, the way a list should.
+                        None if delta < 0 => last,
+                        None => 0,
+                    };
+                    self.app.st.launcher_sel = Some(order[next as usize]);
+                    self.reveal_launcher_selection();
+                }
+            }
+            Action::LauncherPin(index) => {
+                let Some(app) = self.app.st.apps.get(index).cloned() else {
+                    return;
+                };
+                let pinned = self.app.st.taskbar.contains(&index);
+                let pins = prefs::taskbar_pinned();
+                let unpins = prefs::taskbar_unpinned();
+                let (pins, unpins) = if pinned {
+                    prefs::unpinned_after(&pins, &unpins, &app.id)
+                } else {
+                    prefs::pinned_after(&pins, &unpins, &app.id)
+                };
+                if let Err(error) = prefs::set_taskbar_pinned(&pins)
+                    .and_then(|_| prefs::set_taskbar_unpinned(&unpins))
+                {
+                    eprintln!("refurb-shell: could not change the taskbar pins: {error}");
+                    return;
+                }
+                self.app.st.launcher_menu = None;
+                // The bar reads `st.taskbar`; recomputing the catalogue puts
+                // the new pin on the bar in the same frame.
+                self.app.reload_apps();
             }
             Action::Launch(i) => {
                 self.launching = true;
@@ -1343,6 +1413,9 @@ impl Session {
                 self.app.st.quick_open = false;
                 self.app.st.focus = Focus::Launcher;
                 self.app.st.query.clear();
+                self.app.st.launcher_scroll = 0;
+                self.app.st.launcher_sel = None;
+                self.app.reload_apps();
             }
             Action::DeskOpen => {
                 self.app.st.desk.menu = None;
@@ -1983,6 +2056,46 @@ impl Session {
             }
             Err(error) => self.app.st.desk.say(error),
         }
+    }
+
+    /// The launcher surface's size, which is the whole screen. The fallback
+    /// only matters where there is no session surface (a headless render).
+    fn launcher_size(&self) -> (u32, u32) {
+        self.entry_index(Surface::Launcher)
+            .and_then(|index| self.surfaces.get(index))
+            .map(|surface| (surface.width.max(1), surface.height.max(1)))
+            .unwrap_or((1280, 800))
+    }
+
+    /// Scroll the grid until the selected application is on screen, so the
+    /// arrow keys can walk the whole catalogue without touching the wheel.
+    fn reveal_launcher_selection(&mut self) {
+        let Some(selected) = self.app.st.launcher_sel else {
+            return;
+        };
+        if !self.app.st.query.is_empty() || self.app.st.picking {
+            return;
+        }
+        let Some(position) = self
+            .app
+            .launcher_order()
+            .iter()
+            .position(|index| *index == selected)
+        else {
+            return;
+        };
+        let (w, h) = self.launcher_size();
+        let lay = ui::launcher::layout(w as f32, h as f32);
+        let visible = ui::launcher::rows_visible(lay.grid);
+        let row = position / ui::launcher::COLS;
+        let scroll = &mut self.app.st.launcher_scroll;
+        if row < *scroll {
+            *scroll = row;
+        } else if row >= *scroll + visible {
+            *scroll = row + 1 - visible;
+        }
+        let max = ui::launcher::max_scroll(w, h, self.app.st.apps.len());
+        *scroll = (*scroll).min(max);
     }
 
     fn launch_pinned(&mut self, index: usize) {
@@ -2676,8 +2789,34 @@ impl Session {
             match key {
                 Key::Char(c) => self.dispatch(Action::LauncherChar(c)),
                 Key::Backspace => self.dispatch(Action::LauncherBackspace),
+                Key::Down => {
+                    let step = if self.app.st.query.is_empty() && !self.app.st.picking {
+                        ui::launcher::COLS as i32
+                    } else {
+                        1
+                    };
+                    self.dispatch(Action::LauncherMove(step));
+                }
+                Key::Up => {
+                    let step = if self.app.st.query.is_empty() && !self.app.st.picking {
+                        ui::launcher::COLS as i32
+                    } else {
+                        1
+                    };
+                    self.dispatch(Action::LauncherMove(-step));
+                }
+                Key::Right => self.dispatch(Action::LauncherMove(1)),
+                Key::Left => self.dispatch(Action::LauncherMove(-1)),
                 Key::Enter => {
-                    let first = self.app.launcher_results().first().copied();
+                    // The selected application, or the best match when nothing
+                    // has been chosen with the arrows yet.
+                    let order = self.app.launcher_order();
+                    let first = self
+                        .app
+                        .st
+                        .launcher_sel
+                        .filter(|chosen| order.contains(chosen))
+                        .or_else(|| order.first().copied());
                     match first {
                         Some(index) if self.app.st.picking => {
                             self.dispatch(Action::LauncherAdd(index))
@@ -3805,7 +3944,18 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Session {
             }
             wl_pointer::Event::Axis { axis, value, .. } => {
                 if matches!(axis, WEnum::Value(wl_pointer::Axis::VerticalScroll)) && value != 0.0 {
-                    // Scrolling is not used by the remaining windows.
+                    // The launcher's All Applications grid is the one surface
+                    // with more content than screen; the other panels fit, so
+                    // a wheel over them does nothing.
+                    if session.app.st.launcher_open
+                        && session.app.st.query.is_empty()
+                        && !session.app.st.picking
+                    {
+                        // One notch is one row. Compositors disagree about the
+                        // magnitude of a notch, not its sign.
+                        let rows = if value > 0.0 { 1 } else { -1 };
+                        session.dispatch(Action::LauncherScroll(rows));
+                    }
                 }
             }
             _ => {}

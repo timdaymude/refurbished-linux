@@ -35,6 +35,8 @@ full per-release report.
 
 | 0.3.0-r18.6 the kernel is read from the ISO file on the stick instead of a chain loader's virtual CD, so `invalid magic number` cannot come from that device; `findiso=` lets live-boot mount the ISO itself, Ventoy's GRUB2 mode keeps Ventoy's own device, and a "Boot diagnostics" menu entry reports what GRUB sees **(prerelease)** | 1,388,429,312 | `73611906d1dd138b8d53ddb46f605d12daf89a3374dca87a498046847409a450` | `v0.3.0-r18.6` — `reawakening-os-0.3.0-r18.6-amd64.iso` | none (release is the copy) |
 
+| 0.3.0-r18.7 the boot menu no longer wraps a device name twice (that was `error: no server is specified.`), the fallback is a genuinely different device, the kernel and initrd are written to the front of the ISO, and the diagnostics read the kernel and initrd instead of only listing them **(prerelease, awaiting physical verification)** | 1,388,429,312 | `c1ff0f3198ac4110d2fe709b2059dfae9171d477e7563200c90cfcb15675b646` | `v0.3.0-r18.7` — `reawakening-os-0.3.0-r18.7-amd64.iso` | none (release is the copy) |
+
 ## Naming
 
 Images up to and including **r9** were published as *Refurbished Linux* with
@@ -47,6 +49,27 @@ applies to new images only.
 
 ## How each one was verified
 
+- **r18.7**: published as a prerelease labelled *awaiting physical verification*
+  with the ISO and its `.sha256` report. Verified out of the finished image:
+  `/live/vmlinuz` is still the built kernel byte for byte
+  (`f080f76ab2012d27d408635dab803f4cda43a706639c8f98515702762df60b2d`), and
+  `xorriso … report_lba` shows the kernel and initrd at LBA 49 and 5,996, i.e.
+  the first ~11.7 MiB of the volume instead of 1.28 GiB. Booted in QEMU with the
+  menu's own state line read back from the serial console: optical UEFI
+  (`live=[cd0]`), optical BIOS, dd-written USB under UEFI, Ventoy 1.1.19 UEFI
+  normal mode on FAT32 and on **exFAT**, and Ventoy GRUB2 mode
+  (`live=[loop] vtoyvdisk=[1]`) — all reach `reawakening-pc login:`. The exFAT
+  stick is the layout r18.6 failed on: 48,886 clusters of 128 KiB, the ISO file
+  in three runs, the first 600 MiB. The "Boot diagnostics" entry was run with
+  the entry preselected and prints `OK: the whole kernel image was read` and
+  `OK: the initrd was read`. `check-config.sh` passes with a new r18.7 group.
+  Two root causes were found and are written up in `round-18-7.md`: the menu
+  wrapped an already-parenthesised device name (`((reiso))`, which GRUB reads
+  as a network path and answers with `no server is specified.`), and GRUB
+  2.12's exFAT driver mis-reads an ISO file whose clusters reach the end of the
+  volume (reproduced as `error: invalid cluster 48886.` under both Ventoy's GRUB
+  and this ISO's, on a FAT chain verified valid). Not proven: the laptop itself,
+  Secure Boot, and the installer writing to an internal disk.
 - **r18.6**: published as a prerelease with the ISO and its `.sha256` report.
   Verified out of the finished image, not the build tree: `/live/vmlinuz`
   extracted from the ISO is identical to the built kernel

@@ -4,7 +4,7 @@
 
 A small, quick, browser-first operating system for computers that modern systems
 have left behind: dual-core, 2 GB of RAM, an old integrated GPU, a spinning disk.
-Version **0.3.0** (release r18.6, test image) — dark by default, with a bootable ISO that
+Version **0.3.0** (release r18.7, test image) — dark by default, with a bootable ISO that
 installs with the Calamares graphical installer and ships the Reawakening
 wallpapers.
 
@@ -42,6 +42,33 @@ icons, its own font, its own interaction model — running on top of the tiny
 
 **Verified**
 
+- `reawakening-os-0.3.0-r18.7-amd64.iso` builds end to end and is
+  **1,388,429,312 bytes** with SHA256
+  (`c1ff0f3198ac4110d2fe709b2059dfae9171d477e7563200c90cfcb15675b646`). r18.7
+  fixes the kernel load for the laptop r18.5 and r18.6 could not boot, and it
+  found two separate causes. **The menu asked GRUB for the kernel with a doubled
+  device name.** r18.6 stored its devices as `(reiso)` and then wrapped them
+  again in `($1)/…`, so GRUB parsed `((reiso))/live/vmlinuz` as a network path
+  and answered `error: no server is specified.` — the first line on the
+  laptop's screen. The loopback candidate was therefore never attempted, and
+  the "second" device was the first one again spelled differently, which is why
+  the menu said "trying the next device" after one attempt. Device names are now
+  stored the way `search` stores them and wrapped exactly once, the second
+  candidate is found before our loopback exists (so it is genuinely a different
+  device), and the failure text says "the only device" when only one was tried.
+  **GRUB 2.12's exFAT driver mis-reads an ISO file that reaches the end of the
+  volume** — reproduced as `error: invalid cluster 48886.` under Ventoy's GRUB
+  and under this ISO's, on a FAT chain verified valid — and r18.6 left the
+  kernel 1.28 GiB into the file, so whether it read depended on where the file's
+  tail landed. The kernel and initrd are now written to the front of the ISO
+  (LBA 49 and 5,996), so their reads stay in the file's first extent; and the
+  "Boot diagnostics" entry now reads the kernel and initrd from each candidate
+  and prints `OK`/`FAILED` instead of only listing them. Verified in QEMU
+  against the published image: optical UEFI, optical BIOS, dd-written USB, and
+  Ventoy 1.1.19 in normal mode on FAT32, normal mode on **exFAT with the ISO in
+  three runs**, and GRUB2 mode all reach the login prompt; the exFAT stick is the
+  layout r18.6 failed on. Not verified: the laptop itself, Secure Boot. See
+  `docs/round-18-7.md`.
 - `reawakening-os-0.3.0-r18.6-amd64.iso` builds end to end and is
   **1,388,429,312 bytes** with SHA256
   (`73611906d1dd138b8d53ddb46f605d12daf89a3374dca87a498046847409a450`). r18.6 is

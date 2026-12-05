@@ -454,7 +454,7 @@ else
     err "GRUB's BIOS storage drivers are still in the UEFI image"
 fi
 if grep -q 'set live=' "$ROOT/scripts/mkiso.sh" && \
-   grep -q 'for d in (hd0)' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'hd0 hd1 hd2 hd3' "$ROOT/scripts/mkiso.sh" && \
    grep -q 'if loopback reiso' "$ROOT/scripts/mkiso.sh" && \
    grep -q 'no_medium' "$ROOT/scripts/mkiso.sh"; then
     ok "the kernel is located by search, by device name and inside an ISO file"
@@ -770,6 +770,63 @@ if grep -q -- '-R -J -joliet-long' "$ROOT/scripts/mkiso.sh"; then
     ok "the ISO carries Rock Ridge and Joliet names, like other Linux images"
 else
     err "the ISO has no Rock Ridge or Joliet tree"
+fi
+
+echo "== r18.7: the kernel is at the front of the ISO, and the fallback is independent"
+# r18.6 put the kernel 1.28 GiB into the ISO and offered two candidates that
+# were the same device. GRUB 2.12's exFAT driver mis-reads a file stored in more
+# than one extent (measured on a Ventoy-format stick), so the kernel and initrd
+# now live in the first ~64 MiB, devices are walked by name before `search` is
+# called at all (`search` probes firmware network devices and prints
+# "no server is specified"), and the diagnostics read the kernel instead of
+# only listing it.
+if grep -q -- '--sort-weight 1000 /live/vmlinuz' "$ROOT/scripts/mkiso.sh" && \
+   grep -q -- '--sort-weight 900 /live/initrd.img' "$ROOT/scripts/mkiso.sh"; then
+    ok "vmlinuz and initrd are written to the first extents of the ISO"
+else
+    err "the kernel still sits ~1.3 GiB into the ISO file"
+fi
+if grep -q 'function find_live' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'function find_iso' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'function read_test' "$ROOT/scripts/mkiso.sh"; then
+    ok "the menu walks device names first, and can read-test each one"
+else
+    err "the menu still asks search before it looks at the devices"
+fi
+if grep -q 'if \[ -z "\$isofile" \]; then' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'if \[ "\$live" != "\$isofile" \]; then' "$ROOT/scripts/mkiso.sh"; then
+    ok "a search cannot return our own loopback as the second candidate"
+else
+    err "the fallback can still be the device that just failed"
+fi
+if grep -q 'if linux (\$1)/live/vmlinuz' "$ROOT/scripts/mkiso.sh"; then
+    ok "try_boot checks that the kernel bytes were read, not just the name"
+else
+    err "a failed kernel read is not detected"
+fi
+# The r18.6 bug, in one grep: a device name stored with parentheses and then
+# wrapped again by try_boot becomes ((reiso)), which GRUB parses as a network
+# path and answers with "no server is specified." -- the first error line on
+# the laptop. Names must be stored the way `search` stores them.
+if ! grep -q '^ *set isofile=(reiso)' "$ROOT/scripts/mkiso.sh" && \
+   ! grep -q '^ *set live=(loop)' "$ROOT/scripts/mkiso.sh" && \
+   grep -q '^ *set isofile=reiso' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'set root=(\$isofile)' "$ROOT/scripts/mkiso.sh"; then
+    ok "device names are stored without parentheses, so paths wrap them once"
+else
+    err "a device name carries its own parentheses, so (\$dev) becomes ((dev))"
+fi
+
+if grep -q 'if \[ "\$cand" = "1" \]' "$ROOT/scripts/mkiso.sh"; then
+    ok "the failure text says \"the only device\" when only one was tried"
+else
+    err "the menu claims a second device it may never have tried"
+fi
+
+if grep -q 'if \[ -z "\$theme" \]; then' "$ROOT/scripts/mkiso.sh"; then
+    ok "the theme falls back to the medium when it is not embedded"
+else
+    err "the theme fallback is missing"
 fi
 
 echo "== no offline packagekit update daemon or indexer is enabled"

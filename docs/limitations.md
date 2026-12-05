@@ -3,6 +3,29 @@
 This is the list you should read before believing a claim about Reawakening
 OS. It is ordered by how much it could hurt.
 
+## Round 18.7: what the fix can and cannot promise
+
+- **The laptop still has to confirm it.** Every boot in this round was QEMU.
+  What *is* proven is that r18.6 asked GRUB for the kernel with a doubled device
+  name (`((reiso))`, which GRUB parses as a network path and answers with
+  `error: no server is specified.`) — the exact first line on the laptop's
+  screen — and that r18.7 reads the kernel and initrd from the same stick r18.6
+  failed on. The machine itself has not run it.
+- **GRUB's exFAT driver has a second fault that this round mitigates, not
+  fixes.** On a stick whose ISO file occupies the volume's final clusters, GRUB
+  2.12 refuses a valid cluster (`error: invalid cluster 48886.`) and the read
+  returns zeros, which the kernel load reports as `invalid magic number.`. The
+  kernel and initrd are now at the front of the ISO, so their reads stay in the
+  file's first extent; a stick whose first extent is smaller than ~64 MiB would
+  still fail, and the diagnostics entry will say so instead of blaming a device.
+- **The recommended workarounds are the ones that avoid that driver.** Writing
+  the image with `dd`/raw (which erases the whole USB device), copying the ISO
+  onto an empty Ventoy stick so the file is one piece, or recreating the Ventoy
+  data partition as NTFS.
+- **Secure Boot** is unchanged and still only testable on hardware.
+- **Nothing writes to an internal disk.** The installer was not run against one,
+  and this round does not touch Calamares or the partitioning hooks.
+
 ## Round 18.6: the kernel load, and what could not be tested here
 
 - **The laptop that reported the problem was not available again.** Every boot

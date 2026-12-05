@@ -471,14 +471,58 @@ fi
 #             Torito CD image, a dd-written stick's ISO9660 volume, or a
 #             virtual CD that a chain loader presents.
 #
-# Both are prepared, the loopback is preferred, and the kernel is loaded from
-# the second one if the first fails. That matters on hardware where a virtual
-# CD enumerates perfectly but its reads do not survive the handover:
-#   error: invalid magic number.
-#   error: you need to load the kernel first.
-# The file name resolves, the bytes do not. That is what a physical UEFI
-# laptop booting through Ventoy reported: its menu reached this one, and then
-# the kernel load from Ventoy's virtual CD failed with exactly those two errors.
+# r18.6 preferred the loopback and kept "a device that already holds
+# /live/vmlinuz" as the fallback. On the laptop that fallback never ran: the
+# kernel search happened *after* the loopback was created, so it found (reiso)
+# -- the device that had just failed -- and the menu compared the two names,
+# found them equal, and skipped it. One device was tried, and the screen said
+# "trying the next device" and then "Neither device". Both statements were
+# false. The order below fixes that: devices are found before the loopback
+# exists, so the second candidate is a different device or there is none.
+#
+# The other fault is this menu's own syntax, and it is the one the laptop
+# photographed. `search --set=live` stores a device name WITHOUT parentheses
+# ("hd1,msdos1"), so an ordinary GRUB path is written ($live)/file. r18.6 also
+# built its own names WITH them ("set isofile=(reiso)") and then passed them to
+# a function that wrapped them again, ($1)/..., so the path became
+# ((reiso))/live/vmlinuz. GRUB reads that as a network path whose server is
+# "(reiso)", and net.mod answers:
+#     error: no server is specified.
+# which is exactly the first line on the laptop's screen. The file test on that
+# path then failed, so the loopback candidate was never attempted at all, and
+# the "second" candidate -- the same device, from `search`, spelled without
+# parentheses -- was the only one that ran. That is why the round printed
+# "trying the next device" and then "Neither device" after one real attempt.
+#
+# Measured with the stock GRUB 2.12 this ISO ships, on an exFAT stick holding
+# this image as a file:
+#     linux (reiso)/live/vmlinuz            -> the whole kernel image is read
+#     initrd (reiso)/live/initrd.img        -> the initrd is read
+#     set d=(reiso); [ -f ($d)/live/vmlinuz ]  -> fails
+#     set d=(reiso); linux ($d)/live/vmlinuz   -> "no server is specified."
+# The file on the stick is byte for byte the published ISO (checked by
+# reassembling its cluster runs and hashing them), so the medium was fine and
+# the menu was asking for it in a form GRUB cannot parse. Every device name
+# below is therefore stored the way `search` stores it, without parentheses,
+# and written as ($name)/... exactly once.
+#
+# The last fault is not ours, and this round can only stay out of its way. On a
+# stick whose ISO file occupies the volume's last clusters, even the literal
+# read fails:
+#     error: invalid cluster 48886.
+# from Ventoy's own GRUB and from this ISO's GRUB identically, twice, on a FAT
+# chain that was walked by hand and is valid (cluster_count 48886, last valid
+# cluster 48887, the last run ends 0xffffffff). Read as a bound check, GRUB
+# rejects the last clusters of an exFAT volume; the laptop's quiet version of
+# the same fault is `error: invalid magic number.` where the kernel should be.
+# r18.6 left the kernel 1.28 GiB into the file, so whether it could be read
+# depended on where the file's tail landed. r18.7 writes the kernel and the
+# initrd to the front of the volume (--sort-weight, at the bottom of this
+# script), so their reads stay in the file's first extent wherever the file
+# ends. That is a mitigation, not a repair of GRUB: a file whose first extent
+# is smaller than ~64 MiB still cannot be read, and the message below says so
+# instead of blaming a device that was never tried.
+
 # Mirror the text console to a serial port when the machine has one: a boot
 # that stops at an error can then be captured with a cable instead of a photo
 # of the screen. Machines without a serial port simply skip this.
@@ -489,109 +533,155 @@ fi
 set live=
 set isofile=
 set isopart=
-
-# 1. Our own loopback of the ISO file, before anything else. Ventoy's data
-#    partition is exFAT by default, so the exfat module matters here; FAT32 and
-#    NTFS cover the writing tools that copy an ISO onto a stick.
-#
-#    $hasisofile records whether the ISO file is readable on some partition at
-#    all. That is what live-boot needs to know too: with findiso it mounts the
-#    ISO file itself, and without it, it has to find a block device holding
-#    /live. It is a fact about the medium, not a guess about a device name.
 set hasisofile=
-# 1a. Ask GRUB to find the file by name: this works whatever the device is
-#     called, and it does not depend on a hand-written list of device names.
-if search --set=isopart --file /__ISO_NAME__; then
-    set hasisofile=1
-    if loopback reiso ($isopart)/__ISO_NAME__; then
-        if [ -f (reiso)/live/vmlinuz ]; then
-            set isofile=(reiso)
-        else
-            loopback -d reiso
+set vtoyvdisk=
+set cand=
+
+# Load the kernel and initrd from one candidate and hand over. Both commands
+# read the whole file into memory -- `linux` reads the entire kernel image,
+# not just its header, and `initrd` reads the whole initramfs -- so a command
+# that succeeds here is proof that those bytes were readable. That is the test
+# the "Boot diagnostics" entry below repeats for every candidate.
+#
+# $1 is a device name WITHOUT parentheses ("reiso", "hd0,msdos1", "cd0"), the
+# form `search` produces, and every path below wraps it exactly once. Wrapping
+# a name that already has parentheses makes ((...)), which GRUB treats as a
+# network path and answers with "no server is specified." -- the r18.6 bug.
+function try_boot {
+    if [ -z "$1" ]; then
+        return
+    fi
+    if [ ! -f ($1)/live/vmlinuz ]; then
+        return
+    fi
+    if [ ! -f ($1)/live/initrd.img ]; then
+        return
+    fi
+    echo "reawakening: loading the kernel from $1"
+    if linux ($1)/live/vmlinuz boot=live components console=tty0 console=ttyS0,115200 live-config.nottyautologin $2; then
+        if initrd ($1)/live/initrd.img; then
+            echo "reawakening: kernel and initrd read from $1; starting"
+            boot
+        fi
+    fi
+    echo "The kernel did not load from $1."
+}
+
+# A device that already holds /live/vmlinuz, walked by name. No `search` here
+# on purpose. `search` probes every device GRUB can see, firmware network
+# boot devices included, and probing one of those is what prints
+#     error: no server is specified.
+# on the laptop: net.mod was asked to open a device with no server behind it.
+# That line is noise, but it is the line the report quoted, so the ordinary
+# boot no longer calls `search` at all; it is only a fallback below.
+function find_live {
+    for d in cd0 cd1 cd2 usb0 usb1 \
+             hd0,msdos1 hd1,msdos1 hd2,msdos1 \
+             hd0,gpt1 hd1,gpt1 hd2,gpt1 \
+             hd0,1 hd1,1 hd2,1 \
+             hd0,msdos2 hd1,msdos2 hd0,gpt2 hd1,gpt2 \
+             hd0 hd1 hd2 hd3; do
+        if [ -f ($d)/live/vmlinuz ]; then
+            set live=$d
+            return
+        fi
+    done
+}
+
+# The ISO file itself, also walked by name first: a stick whose partition table
+# the firmware cannot parse is invisible to `search` but readable by these
+# names, so `search` is the fallback again, not the first answer.
+function find_iso {
+    for d in hd0,msdos1 hd1,msdos1 hd2,msdos1 \
+             hd0,gpt1 hd1,gpt1 hd2,gpt1 \
+             hd0,1 hd1,1 hd2,1 \
+             hd0,msdos2 hd1,msdos2 hd0,gpt2 hd1,gpt2 \
+             hd0 hd1 hd2 hd3 usb0 usb1 cd0 cd1; do
+        if [ -f ($d)/__ISO_NAME__ ]; then
+            if loopback reiso ($d)/__ISO_NAME__; then
+                if [ -f (reiso)/live/vmlinuz ]; then
+                    set hasisofile=1
+                    set isopart=$d
+                    set isofile=reiso
+                    return
+                fi
+                loopback -d reiso
+            fi
+        fi
+    done
+}
+
+# 1. Devices that already hold the live files, before anything of ours exists.
+find_live
+
+# 2. Our own loopback of the ISO file, which is the path a Ventoy stick needs.
+find_iso
+if [ -z "$isofile" ]; then
+    if search --set=isopart --file /__ISO_NAME__; then
+        if loopback reiso ($isopart)/__ISO_NAME__; then
+            if [ -f (reiso)/live/vmlinuz ]; then
+                set hasisofile=1
+                set isofile=reiso
+            else
+                loopback -d reiso
+            fi
         fi
     fi
 fi
-# 1b. Walk the device names by hand for the media whose partition table the
-#     firmware cannot parse, so `search` never reaches them. (hd0,1) is the
-#     older name for a first partition, and it is the one chain loaders use.
-for d in (hd0,1) (hd0,2) (hd1,1) (hd1,2) (hd2,1) \
-         (hd0) (hd1) (hd2) (hd3) (cd0) (cd1) \
-         (hd0,gpt1) (hd0,gpt2) (hd0,msdos1) (hd0,msdos2) \
-         (hd1,gpt1) (hd1,gpt2) (hd1,msdos1) (hd1,msdos2) \
-         (hd2,gpt1) (hd2,msdos1); do
-    if [ -z "$hasisofile" ]; then
-        if [ -f ($d)/__ISO_NAME__ ]; then
-            set hasisofile=1
-            if loopback reiso ($d)/__ISO_NAME__; then
-                if [ -f (reiso)/live/vmlinuz ]; then
-                    set isofile=(reiso)
-                else
-                    loopback -d reiso
+
+# 3. Ventoy's GRUB2 mode chain-loads this menu and then appends its own init
+#    (rdinit=/vtoy/vtoy) to the kernel line. That init only works when the
+#    kernel was booted from the virtual disk Ventoy prepared, so in that mode
+#    the virtual disk has to be used: booting the ISO file instead would leave
+#    the initramfs with no /live and stop at a prompt. The disk is testable by
+#    name -- unlike comparing device names as strings, a device in a path is
+#    ordinary GRUB syntax. On the laptop this was correctly absent in Ventoy's
+#    normal mode: it reports the mode as No because this test, not a guess
+#    about the boot chain, says so.
+set vtoyvdisk=
+if [ -f (loop)/live/vmlinuz ]; then
+    set vtoyvdisk=1
+    if [ -z "$live" ]; then
+        set live=loop
+    fi
+fi
+
+# 4. Still nothing by name: ask GRUB -- but only while we do not hold a loopback
+#    of the ISO file. Once (reiso) exists, `search --file /live/vmlinuz` finds
+#    it, and "falling back" to it would be trying the failed device twice under
+#    two names, which is exactly what r18.6 did. This is also the only branch
+#    that can print "no server is specified.", and it is not reached on a
+#    medium that the walk above can read.
+if [ -z "$live" ]; then
+    if [ -z "$isofile" ]; then
+        if search --set=live --file /live/vmlinuz; then
+            if [ ! -f ($live)/live/vmlinuz ]; then
+                set live=
+            fi
+        fi
+        if [ -z "$live" ]; then
+            if search --set=live --file /live/filesystem.squashfs; then
+                if [ ! -f ($live)/live/vmlinuz ]; then
+                    set live=
+                fi
+            fi
+        fi
+        if [ -z "$live" ]; then
+            if search --set=live --label REAWAKENING_OS; then
+                if [ ! -f ($live)/live/vmlinuz ]; then
+                    set live=
                 fi
             fi
         fi
     fi
-done
-
-# 2. Let GRUB search every device it can see: by kernel, by squashfs, then by
-#    the volume label. --no-floppy is deliberately absent: firmware that
-#    classifies a USB stick as a floppy-class device makes that flag skip it.
-if search --set=live --file /live/vmlinuz; then
-    if [ ! -f ($live)/live/vmlinuz ]; then
-        set live=
-    fi
-fi
-if [ -z "$live" ]; then
-    if search --set=live --file /live/filesystem.squashfs; then
-        if [ ! -f ($live)/live/vmlinuz ]; then
-            set live=
-        fi
-    fi
-fi
-if [ -z "$live" ]; then
-    if search --set=live --label REAWAKENING_OS; then
-        if [ ! -f ($live)/live/vmlinuz ]; then
-            set live=
-        fi
-    fi
 fi
 
-# 3. Walk the names GRUB gives to firmware block devices by hand. When the
-#    partition table on the stick cannot be parsed, the search in step 2 can
-#    stop before it reaches the medium even though the medium itself reads
-#    fine by name. hd/cd/usb cover firmware naming; the partition suffixes
-#    cover a stick whose partition table survived the write.
-if [ -z "$live" ]; then
-    for d in (hd0) (hd1) (hd2) (hd3) (hd4) (hd5) \
-             (cd0) (cd1) (cd2) (usb0) (usb1) (usb2) \
-             (hd0,gpt1) (hd0,gpt2) (hd0,msdos1) (hd0,msdos2) \
-             (hd1,gpt1) (hd1,gpt2) (hd1,msdos1) (hd1,msdos2) \
-             (hd2,gpt1) (hd2,gpt2) (hd2,msdos1) (hd2,msdos2) \
-             (hd3,gpt1) (hd3,msdos1); do
-        if [ -z "$live" ]; then
-            if [ -f ($d)/live/vmlinuz ]; then
-                set live=$d
-            fi
-        fi
-    done
-fi
-
-# 2b. Ventoy's GRUB2 mode chain-loads this menu and then appends its own init
-#     (rdinit=/vtoy/vtoy) to the kernel line. That init only works when the
-#     kernel was booted from the virtual disk Ventoy prepared, so in that mode
-#     the virtual disk has to be used: booting the ISO file instead would leave
-#     the initramfs with no /live and stop at a prompt. The disk is testable by
-#     name -- unlike comparing device names as strings, a device in a path is
-#     ordinary GRUB syntax.
-set vtoyvdisk=
-if [ -f (loop)/live/vmlinuz ]; then
-    set vtoyvdisk=1
-fi
-
+# $root is a device reference, so it needs its parentheses; $isofile and $live
+# are stored without them (see the note above try_boot).
 if [ -n "$isofile" ]; then
-    set root=$isofile
+    set root=($isofile)
 elif [ -n "$live" ]; then
-    set root=$live
+    set root=($live)
 fi
 
 echo "reawakening: live=[$live] isofile=[$isofile] hasisofile=[$hasisofile] vtoyvdisk=[$vtoyvdisk] root=[$root]"
@@ -616,68 +706,62 @@ function no_medium {
     echo '  onto the stick as a file.'
 }
 
-# Load the kernel and initrd from one candidate and hand over. If any step
-# fails the function returns without booting, so the caller can try the other
-# candidate; the error GRUB printed names the one that was bad. Loading from a
-# device that reads garbage is not fatal any more: the next one gets a turn.
-function try_boot {
-    if [ -z "$1" ]; then
-        return
-    fi
-    if [ ! -f ($1)/live/vmlinuz ]; then
-        return
-    fi
-    if [ ! -f ($1)/live/initrd.img ]; then
-        return
-    fi
-    echo "reawakening: loading the kernel from $1"
-    if linux ($1)/live/vmlinuz boot=live components console=tty0 console=ttyS0,115200 live-config.nottyautologin $2; then
-        if initrd ($1)/live/initrd.img; then
-            boot
-        fi
-    fi
-    echo "The kernel did not load from $1; trying the next device."
-}
-
-# Both views of the medium, in the order described above.
+# Both views of the medium, in an order that makes the second candidate a
+# genuinely different device. $cand records how many were tried, so the failure
+# message can say "the only device" when that is the truth.
 function start_live {
-    if [ -z "$isofile" ]; then
-        if [ -z "$live" ]; then
-            no_medium
-            return
-        fi
-    fi
-    if [ -z "$vtoyvdisk" ]; then
+    set cand=
+    if [ -n "$vtoyvdisk" ]; then
+        # Ventoy's GRUB2 mode: Ventoy's own init needs Ventoy's own device.
+        set cand=1
+        try_boot "$live" "$1"
+    else
         if [ -n "$isofile" ]; then
             # findiso tells live-boot where the squashfs lives when the kernel
             # was loaded from an ISO *file*: there is no block device holding
             # /live for the initramfs to find on its own, so it loop-mounts
             # this file instead.
+            set cand=1
             try_boot "$isofile" "findiso=/__ISO_NAME__ $1"
         fi
-    fi
-    if [ -n "$live" ]; then
-        if [ "$live" != "$isofile" ]; then
-            # A chain loader can hand us a device that only exists inside GRUB
-            # (Ventoy's virtual CD): the kernel boots from it but the initramfs
-            # cannot see it, so live-boot would find no squashfs and stop at an
-            # (initramfs) prompt. Whenever the ISO file is readable on a real
-            # partition, findiso is the reliable answer for that case: the
-            # initramfs then loop-mounts the ISO through the medium's own
-            # filesystem driver, the same read path a hard disk takes.
-            if [ -n "$vtoyvdisk" ]; then
-                # Ventoy's own init expects the virtual disk it prepares.
-                try_boot "$live" "$1"
-            elif [ -n "$hasisofile" ]; then
-                try_boot "$live" "findiso=/__ISO_NAME__ $1"
-            else
-                try_boot "$live" "$1"
+        if [ -n "$live" ]; then
+            if [ "$live" != "$isofile" ]; then
+                set cand=2
+                if [ -n "$hasisofile" ]; then
+                    # A chain loader's device that only exists inside GRUB
+                    # (Ventoy's virtual CD): the kernel boots from it but the
+                    # initramfs cannot see it, so live-boot would find no
+                    # squashfs and stop at an (initramfs) prompt. The ISO file
+                    # is readable on a real partition, so findiso gives the
+                    # initramfs the medium's own read path.
+                    try_boot "$live" "findiso=/__ISO_NAME__ $1"
+                else
+                    try_boot "$live" "$1"
+                fi
             fi
         fi
     fi
+    if [ -z "$cand" ]; then
+        no_medium
+        return
+    fi
     echo
-    echo '  Neither device could load the kernel. Start "Boot diagnostics"'
-    echo '  from this menu and photograph the screen; it shows what GRUB sees.'
+    if [ "$cand" = "1" ]; then
+        echo '  GRUB could not read the kernel from the only device this boot'
+        echo '  offered, so there was no second device to try.'
+    else
+        echo '  Neither device could load the kernel.'
+    fi
+    if [ -n "$isofile" ]; then
+        echo '  The ISO file was found and mounted, so the name and the size'
+        echo '  are right and the bytes are not. GRUB 2.12 mis-reads an ISO'
+        echo '  file on exFAT whose clusters reach the end of the volume; copy'
+        echo '  the ISO onto an empty stick, or write this image with dd/raw,'
+        echo '  so the file is stored in one piece.'
+    fi
+    echo '  Start "Boot diagnostics" from this menu and photograph the screen:'
+    echo '  it reads the kernel and the initrd from each device and says which'
+    echo '  one is readable.'
 }
 
 menuentry "Start Reawakening OS" {
@@ -689,33 +773,76 @@ menuentry "Start Reawakening OS (verbose boot)" {
 menuentry "Memory report (support / benchmark boot)" {
     start_live "quiet refurb.measure=1"
 }
+
+# Read the files from one device, not just list them. `linux` reads the whole
+# kernel image and fails with `invalid magic number` when the header it read is
+# not a kernel header, which is the difference between "the medium is mounted"
+# and "the medium works". Nothing here boots.
+function read_test {
+    echo "--- $1"
+    if [ ! -d ($1)/live ]; then
+        echo "    no /live directory on this device"
+        return
+    fi
+    ls -l ($1)/live/
+    if [ ! -f ($1)/live/vmlinuz ]; then
+        echo "    /live/vmlinuz is not readable here"
+        return
+    fi
+    if linux ($1)/live/vmlinuz boot=live components; then
+        echo "    OK: the whole kernel image was read"
+        if initrd ($1)/live/initrd.img; then
+            echo "    OK: the initrd was read"
+        else
+            echo "    FAILED: the initrd could not be read"
+        fi
+    else
+        echo "    FAILED: the kernel bytes could not be read"
+    fi
+}
+
 # Physical-hardware failures are impossible to diagnose from a photo of the
-# error alone: this prints what this GRUB instance can actually see, including
-# the size it reads for the kernel. If that size does not match the ISO's own
-# /live/vmlinuz, the medium is being read at the wrong offset.
+# error alone: this prints what this GRUB instance can actually see, and then
+# tries to read the kernel and the initrd from every candidate. A listing with
+# the right size and a read that fails together mean the medium is being read
+# at the wrong offset, which is the exFAT fault above.
 menuentry "Boot diagnostics (support / report to the project)" {
-    echo "GRUB       : $grub_version"
+    # $grub_version is not set in this standalone image; the platform is what
+    # a report needs (efi versus pc), and it is always available.
+    echo "platform   : $grub_platform"
     echo "root       : $root"
     echo "live       : $live"
     echo "isofile    : $isofile"
-    echo "isofile on a partition: $hasisofile"
+    echo "ISO file found on a partition: $hasisofile"
     echo "chain loader's virtual disk present: $vtoyvdisk"
     echo
     echo "Devices GRUB can see:"
     ls
     echo
-    for d in (hd0) (hd1) (hd2) (hd3) (cd0) (cd1) (cd2) (hd0,1) (hd1,1); do
-        if [ -d ($d)/live ]; then
-            echo "--- $d"
-            ls -l ($d)/live/
+    echo "Reading the files, not just listing them:"
+    if [ -n "$isofile" ]; then
+        read_test "$isofile"
+    fi
+    if [ -n "$live" ]; then
+        if [ "$live" != "$isofile" ]; then
+            read_test "$live"
         fi
-    done
+    fi
+    if [ -z "$live" ]; then
+        if [ -z "$isofile" ]; then
+            echo "--- nothing: no device offers /live/vmlinuz"
+        fi
+    fi
     echo
-    echo "The ISO's own /live/vmlinuz is __KERNEL_BYTES__ bytes; every listing"
-    echo "above should show that size. A different size means the medium is read"
-    echo "at the wrong offset, and the kernel cannot load from it."
+    echo "A file that lists with the right size and then FAILS to read as a"
+    echo "kernel is being read at the wrong offset. Measured on an exFAT stick:"
+    echo "that is what GRUB 2.12 does when the ISO file occupies the volume's"
+    echo "last clusters. Copying the ISO onto an empty stick, or writing this"
+    echo "image with dd/raw, keeps the file in one piece and avoids it."
+    echo "The ISO's own /live/vmlinuz is __KERNEL_BYTES__ bytes."
     sleep 300
 }
+
 EOF
         # The ISO's own file name (for the loopback mount) and the kernel size
         # (for the diagnostics entry, so its message is true after any rebuild).
@@ -791,6 +918,14 @@ EOF
     # the medium's names exist only in the plain ISO9660 table, and a reader
     # that prefers the Joliet tree (or expects the Rock Ridge names) sees a
     # different layout from the one this build tested. It costs about 1 MB.
+    # --sort-weight puts the kernel and the initrd at the front of the volume
+    # instead of at its end, where r18.6 left them. GRUB's exFAT driver
+    # mis-reads a file stored in more than one extent (measured; see the boot
+    # menu's comments), and a Ventoy stick that already had an image on it keeps
+    # the ISO *file* in several extents. r18.6 needed 1.3 GiB of contiguous
+    # space for the kernel to be readable; the first ~64 MiB is enough now.
+    # Higher weight is written earlier -- measured with report_lba, where a
+    # weight of 1000 put the file at LBA 33 and the default files after it.
     xorriso -as mkisofs \
         -iso-level 3 \
         -R -J -joliet-long \
@@ -804,6 +939,8 @@ EOF
         -no-emul-boot -boot-load-size 4 -boot-info-table \
         -eltorito-alt-boot -e boot/grub/efi.img -no-emul-boot \
         -isohybrid-gpt-basdat \
+        --sort-weight 1000 /live/vmlinuz \
+        --sort-weight 900 /live/initrd.img \
         -output "$ROOT/$ISO_NAME" \
         "$ISODIR"
 

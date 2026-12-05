@@ -33,6 +33,8 @@ full per-release report.
 | 0.3.0-r18.4 **All Applications** grid in the launcher: every installed app, alphabetical, real icons, scrolling, arrow-key selection, Pin/Unpin to Taskbar **(prerelease)** | 1,349,664,768 | `85079586d503401445e2d83bff0e8e351bd76b95cf76755a0c0d6f2b55ea5032` | `v0.3.0-r18.4` — `reawakening-os-0.3.0-r18.4-amd64.iso` | none (release is the copy) |
 | 0.3.0-r18.5 Intel GPU firmware (i915 GuC/HuC/DMC) is installed and in the initramfs, so Alder Lake-N hardware no longer boots to a black screen; the EFI binary and `grub.cfg` are on the medium, so Ventoy's UEFI Normal and GRUB2 modes find them **(prerelease)** | 1,388,429,312 | `a8e8ad8562b48bfd420d79de63df3bad79f34538ff09f2aeb30f42abad315deb` | `v0.3.0-r18.5` — `reawakening-os-0.3.0-r18.5-amd64.iso` | none (release is the copy) |
 
+| 0.3.0-r18.6 the kernel is read from the ISO file on the stick instead of a chain loader's virtual CD, so `invalid magic number` cannot come from that device; `findiso=` lets live-boot mount the ISO itself, Ventoy's GRUB2 mode keeps Ventoy's own device, and a "Boot diagnostics" menu entry reports what GRUB sees **(prerelease)** | 1,388,429,312 | `73611906d1dd138b8d53ddb46f605d12daf89a3374dca87a498046847409a450` | `v0.3.0-r18.6` — `reawakening-os-0.3.0-r18.6-amd64.iso` | none (release is the copy) |
+
 ## Naming
 
 Images up to and including **r9** were published as *Refurbished Linux* with
@@ -45,6 +47,20 @@ applies to new images only.
 
 ## How each one was verified
 
+- **r18.6**: published as a prerelease with the ISO and its `.sha256` report.
+  Verified out of the finished image, not the build tree: `/live/vmlinuz`
+  extracted from the ISO is identical to the built kernel
+  (`f080f76ab2012d27d408635dab803f4cda43a706639c8f98515702762df60b2d`), both
+  name trees list it at the recorded size, and `check-config.sh` passes with a
+  new r18.6 group for the loopback-first menu, the fallback loader, the
+  diagnostics entry and the Rock Ridge/Joliet tree. Booted in QEMU, with the
+  kernel command line read back from the running guest: optical UEFI, optical
+  BIOS, dd-written USB UEFI, Ventoy 1.1.19 UEFI normal mode and Ventoy GRUB2
+  mode all reach the login prompt or the desktop. Normal mode now boots
+  `(reiso)/live/vmlinuz` with `findiso=/reawakening-os-0.3.0-r18.6-amd64.iso`
+  and shows the stick's partition as `/run/live/findiso`. Not proven: the laptop
+  itself, Ventoy on exFAT (the test stick is FAT32), Secure Boot, and the Intel
+  firmware load. See `round-18-6.md`.
 - **r18.5**: published as a prerelease with the ISO and its `.sha256` report.
   Verified out of the finished image, not the build tree: 59 `i915/` blobs in
   the squashfs (`tgl_guc_70.bin`, `adlp_guc_70.bin`, `tgl_huc_7.9.3.bin`), 44

@@ -3,6 +3,28 @@
 This is the list you should read before believing a claim about Reawakening
 OS. It is ordered by how much it could hurt.
 
+## Round 18.6: the kernel load, and what could not be tested here
+
+- **The laptop that reported the problem was not available again.** Every boot
+  in this round was run in QEMU, and the report says so: r18.6 is proven not to
+  read the kernel through a chain loader's virtual device when the ISO file is
+  readable, and that read path is proven to work on a Ventoy stick here — but
+  the machine that printed `invalid magic number` has not run it.
+- **Ventoy on exFAT was not exercised.** Ventoy formats its data partition as
+  exFAT by default and the test stick here is FAT32, because this build
+  environment cannot create an exFAT filesystem. GRUB's `exfat` driver and the
+  initramfs's `exfat` module are both in the image, but the path itself is
+  untested.
+- **Ventoy's GRUB2 mode still loads the kernel from Ventoy's virtual device.**
+  It boots here, because that mode appends `rdinit=/vtoy/vtoy` and injects an
+  init that needs the disk Ventoy prepared, so the menu deliberately leaves it
+  on that path. If the virtual device is what fails on the laptop, normal mode
+  is the one to use — that is the mode this round changed.
+- **The Intel firmware load is still unobserved.** The r18.5 packages are in the
+  image unchanged; only a boot that reaches the desktop on the laptop settles
+  whether i915 finds its blobs.
+- **Secure Boot** is unchanged and still only testable on hardware.
+
 ## Round 18.5: the GPU firmware, and what could not be tested here
 
 - **The laptop that reported the problem was not available.** The fix is

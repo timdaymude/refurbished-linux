@@ -4,7 +4,7 @@
 
 A small, quick, browser-first operating system for computers that modern systems
 have left behind: dual-core, 2 GB of RAM, an old integrated GPU, a spinning disk.
-Version **0.3.0** (release r18.5, test image) — dark by default, with a bootable ISO that
+Version **0.3.0** (release r18.6, test image) — dark by default, with a bootable ISO that
 installs with the Calamares graphical installer and ships the Reawakening
 wallpapers.
 
@@ -42,6 +42,25 @@ icons, its own font, its own interaction model — running on top of the tiny
 
 **Verified**
 
+- `reawakening-os-0.3.0-r18.6-amd64.iso` builds end to end and is
+  **1,388,429,312 bytes** with SHA256
+  (`73611906d1dd138b8d53ddb46f605d12daf89a3374dca87a498046847409a450`). r18.6 is
+  a boot fix for the same laptop. r18.5 now reached the menu and then failed
+  with `error: invalid magic number.` / `error: you need to load the kernel
+  first.` The image was intact: `/live/vmlinuz` extracted from the ISO is byte
+  for byte the built kernel, and the recorded sizes are right — so the fault was
+  in *where* the kernel was read from, the device a chain loader presented,
+  whose enumeration works while its reads do not survive the handover on that
+  firmware. The menu now loop-mounts the ISO **file** and reads the kernel
+  through the stick's own filesystem, keeps the old device as a fallback, passes
+  `findiso=` so live-boot mounts the ISO itself, leaves Ventoy's GRUB2 mode on
+  Ventoy's own device (its injected init needs it), adds a "Boot diagnostics"
+  entry that prints what GRUB can see, and ships Rock Ridge and Joliet names.
+  Verified in QEMU against the published ISO and reported as such in
+  `docs/round-18-6.md`: optical UEFI, optical BIOS, dd-written USB and both
+  Ventoy modes boot, and on the Ventoy stick the kernel now comes from
+  `(reiso)` — the ISO file — instead of the virtual CD. Not verified: the
+  laptop itself, Ventoy on exFAT (the test stick is FAT32), Secure Boot.
 - `reawakening-os-0.3.0-r18.5-amd64.iso` builds end to end and is
   **1,388,429,312 bytes** with SHA256
   (`a8e8ad8562b48bfd420d79de63df3bad79f34538ff09f2aeb30f42abad315deb`). r18.5 is

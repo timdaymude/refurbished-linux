@@ -455,7 +455,7 @@ else
 fi
 if grep -q 'set live=' "$ROOT/scripts/mkiso.sh" && \
    grep -q 'for d in (hd0)' "$ROOT/scripts/mkiso.sh" && \
-   grep -q 'if loopback loop' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'if loopback reiso' "$ROOT/scripts/mkiso.sh" && \
    grep -q 'no_medium' "$ROOT/scripts/mkiso.sh"; then
     ok "the kernel is located by search, by device name and inside an ISO file"
 else
@@ -746,6 +746,30 @@ if grep -q 'ISODIR/EFI/BOOT/BOOTX64.EFI' "$ROOT/scripts/mkiso.sh" && \
     ok "the EFI binary and grub.cfg are on the medium for chain loaders"
 else
     err "only the El Torito image carries the UEFI boot files"
+fi
+
+echo "== r18.6: the kernel is loaded through the medium's own filesystem first"
+# A chain loader can present the ISO as a virtual CD whose reads do not survive
+# the handover ("invalid magic number" on physical UEFI hardware). The boot menu
+# now loop-mounts the ISO file itself first, falls back to the pre-mounted
+# device, and has a diagnostics entry for hardware that still fails.
+if grep -q 'set isofile=' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'loopback reiso (\$isopart)' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'function try_boot' "$ROOT/scripts/mkiso.sh"; then
+    ok "the boot menu tries its own ISO loopback before a chain loader's device"
+else
+    err "the boot menu still trusts whatever device it is handed"
+fi
+if grep -q 'Boot diagnostics (support' "$ROOT/scripts/mkiso.sh" && \
+   grep -q '__KERNEL_BYTES__' "$ROOT/scripts/mkiso.sh"; then
+    ok "a diagnostics entry prints the devices and the kernel size it reads"
+else
+    err "there is no way to see what GRUB reads on failing hardware"
+fi
+if grep -q -- '-R -J -joliet-long' "$ROOT/scripts/mkiso.sh"; then
+    ok "the ISO carries Rock Ridge and Joliet names, like other Linux images"
+else
+    err "the ISO has no Rock Ridge or Joliet tree"
 fi
 
 echo "== no offline packagekit update daemon or indexer is enabled"

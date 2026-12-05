@@ -31,6 +31,7 @@ full per-release report.
 | 0.3.0-r18.2 the keyboard is held only while renaming, rename replaces the old name, the taskbar never left-aligns, per-application icons, desktop cut/copy/paste/trash/delete/properties, a launcher that always paints **(prerelease)** | 1,335,623,680 | `86dbfe8ccc4b22bb35285b5c236b4d340a3870265ac7d7a9fbf1e6e90a7e72e7` | `v0.3.0-r18.2` — `reawakening-os-0.3.0-r18.2-amd64.iso` | none (release is the copy) |
 | 0.3.0-r18.3 the polkit agent helper and fusermount3 are setuid again (administrator password dialogs and Flatpak installs), Bluetooth volume applied in software **(prerelease)** | 1,339,555,840 | `b17e4e06348e9c288467009d5515720d6b44253d32d18a0a3b09829d82a2790f` | `v0.3.0-r18.3` — `reawakening-os-0.3.0-r18.3-amd64.iso` | none (release is the copy) |
 | 0.3.0-r18.4 **All Applications** grid in the launcher: every installed app, alphabetical, real icons, scrolling, arrow-key selection, Pin/Unpin to Taskbar **(prerelease)** | 1,349,664,768 | `85079586d503401445e2d83bff0e8e351bd76b95cf76755a0c0d6f2b55ea5032` | `v0.3.0-r18.4` — `reawakening-os-0.3.0-r18.4-amd64.iso` | none (release is the copy) |
+| 0.3.0-r18.5 Intel GPU firmware (i915 GuC/HuC/DMC) is installed and in the initramfs, so Alder Lake-N hardware no longer boots to a black screen; the EFI binary and `grub.cfg` are on the medium, so Ventoy's UEFI Normal and GRUB2 modes find them **(prerelease)** | 1,388,429,312 | `a8e8ad8562b48bfd420d79de63df3bad79f34538ff09f2aeb30f42abad315deb` | `v0.3.0-r18.5` — `reawakening-os-0.3.0-r18.5-amd64.iso` | none (release is the copy) |
 
 ## Naming
 
@@ -44,6 +45,21 @@ applies to new images only.
 
 ## How each one was verified
 
+- **r18.5**: published as a prerelease with the ISO and its `.sha256` report.
+  Verified out of the finished image, not the build tree: 59 `i915/` blobs in
+  the squashfs (`tgl_guc_70.bin`, `adlp_guc_70.bin`, `tgl_huc_7.9.3.bin`), 44
+  of them inside the 46 MB `live/initrd.img`, and every one of the 44 firmware
+  names the `i915` module can request present in the booted image (0 missing).
+  Boots at 2048 MB: optical BIOS, optical UEFI (OVMF), dd-written USB under
+  BIOS and under UEFI, and Ventoy 1.1.19 UEFI in **both** Normal and GRUB2
+  modes (the mode that used to report *No bootfile found for UEFI!* now
+  sources `/boot/grub/grub.cfg` and boots the desktop; Normal mode booted with
+  `BOOT_IMAGE=(cd1)/live/vmlinuz`, GRUB2 with `(loop)/live/vmlinuz`). Calamares
+  opens; the r18.4 launcher grid is intact. `check-config.sh` passes with a new
+  r18.5 group. Not proven: the Lenovo IdeaPad itself (no Intel GPU here),
+  Ventoy's installer/legacy-BIOS path, Secure Boot, and 21 optional amdgpu
+  `*_cap`/`*_ip_discovery`/`*_kicker` blobs Debian does not ship — see
+  `round-18-5.md`.
 - **r18.4**: published as a prerelease with the ISO and its `.sha256` report.
   Verified from the shipped ISO in QEMU (BIOS optical boot, **2048 MB**,
   1280×800), driven over the serial console: the launcher's five shortcuts

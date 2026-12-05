@@ -7,6 +7,23 @@ firmware-realtek
 firmware-atheros
 firmware-brcm80211
 firmware-mediatek
+# Graphics. Debian splits the GPU blobs into their own packages and
+# `firmware-linux` does not pull them in (it only depends on
+# firmware-linux-free and firmware-misc-nonfree). Without
+# firmware-intel-graphics the kernel still boots and i915 still probes, but
+# every firmware request fails and the GPU is wedged before it can set a
+# mode:
+#   i915/tgl_guc_70.bin: fetch failed -ENOENT
+#   GuC initialization failed
+#   Enabling uc failed (-5)
+#   Failed to initialize GPU, declaring it wedged!
+# which is the black screen with a cursor reported on an Alder Lake-N laptop.
+# The same package carries the GuC/HuC/DMC images for every i915 generation
+# back to Skylake, and the xe ones for newer parts. firmware-amd-graphics is
+# the equivalent for amdgpu/radeon, so an AMD machine is not left in the same
+# state.
+firmware-intel-graphics
+firmware-amd-graphics
 # Sound: the SOF (Sound Open Firmware) blobs and the older Intel SST ones.
 # Modern Intel laptops have no working codec at all without these, which is
 # the usual reason a machine reports "dummy output" and no volume control.

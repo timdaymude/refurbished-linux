@@ -4,7 +4,7 @@
 
 A small, quick, browser-first operating system for computers that modern systems
 have left behind: dual-core, 2 GB of RAM, an old integrated GPU, a spinning disk.
-Version **0.3.0** (release r18.4, test image) — dark by default, with a bootable ISO that
+Version **0.3.0** (release r18.5, test image) — dark by default, with a bootable ISO that
 installs with the Calamares graphical installer and ships the Reawakening
 wallpapers.
 
@@ -41,6 +41,38 @@ icons, its own font, its own interaction model — running on top of the tiny
 ## Status: read this before trusting anything
 
 **Verified**
+
+- `reawakening-os-0.3.0-r18.5-amd64.iso` builds end to end and is
+  **1,388,429,312 bytes** with SHA256
+  (`a8e8ad8562b48bfd420d79de63df3bad79f34538ff09f2aeb30f42abad315deb`). r18.5 is
+  a boot fix for newer Intel hardware, and it has two separate causes. **The
+  image never shipped Intel's GPU firmware.** Debian splits linux-firmware per
+  vendor, and `firmware-linux` — the metapackage this image installed — depends
+  only on `firmware-amd-graphics` and `firmware-misc-nonfree`; the i915/xe GuC,
+  HuC and DMC images are in `firmware-intel-graphics`, which nothing pulled in,
+  so `/usr/lib/firmware/i915` simply did not exist (the AMD one did). On an
+  Alder Lake-N laptop the kernel loaded `i915`, every firmware request failed
+  with `ENOENT`, the driver declared the GPU wedged and never set a mode: a
+  black screen with a cursor. `firmware-intel-graphics` (and
+  `firmware-amd-graphics` by name) is now installed, and because it is installed
+  before the initramfs is built, the blobs are in the initramfs too, where i915
+  actually probes. **The UEFI entry was invisible to chain loaders.** The ISO
+  carried its EFI binary only inside the El Torito FAT image, so Ventoy — which
+  mounts the ISO as a file — printed *No bootfile found for UEFI! Maybe the
+  image does not support x64 UEFI*. `/EFI/BOOT/BOOTX64.EFI` and
+  `/boot/grub/grub.cfg` are now on the medium as well. Verified from the shipped
+  ISO: 59 i915 blobs and 44 of them inside the 46 MB initramfs, including
+  `tgl_guc_70.bin`; every one of the 44 firmware names the i915 module can
+  request exists in the booted image (0 missing); boots at **2 GB** from the
+  optical drive under BIOS and UEFI, from a dd-written stick under BIOS and
+  UEFI, and through **Ventoy 1.1.19 in both UEFI Normal and GRUB2 modes** — the
+  GRUB2 mode that used to fail now sources the ISO's menu and boots; the
+  installer opens; the r18.4 launcher grid is unchanged. `check-config.sh`
+  passes with a new r18.5 group. Not proven: the laptop itself (there is no
+  Intel GPU in the build environment, so the GuC load could not be observed),
+  Ventoy's own installer and legacy-BIOS path, Secure Boot, and the 21 optional
+  `*_cap`/`*_ip_discovery`/`*_kicker` amdgpu blobs Debian does not ship — see
+  `docs/round-18-5.md`.
 
 - `reawakening-os-0.3.0-r18.4-amd64.iso` builds end to end and is
   **1,349,664,768 bytes** with SHA256

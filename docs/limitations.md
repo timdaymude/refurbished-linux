@@ -3,6 +3,32 @@
 This is the list you should read before believing a claim about Reawakening
 OS. It is ordered by how much it could hurt.
 
+## Round 18.5: the GPU firmware, and what could not be tested here
+
+- **The laptop that reported the problem was not available.** The fix is
+  measured against its exact kernel messages — `i915/tgl_guc_70.bin: fetch
+  failed -ENOENT`, `Enabling uc failed (-5)`, `declaring it wedged!` — and the
+  image now contains that file, in the squashfs and in the initramfs, along
+  with every other name the i915 module can request. But there is no Intel GPU
+  in the build environment, so the firmware load itself was not observed. Only
+  the IdeaPad can confirm it.
+- **Ventoy was tested with a hand-built stick.** The build host has no root and
+  no loop devices, so `Ventoy2Disk.sh` could not run. The stick was assembled
+  from Ventoy 1.1.19's own `boot/boot.img`, `boot/core.img`, its
+  `ventoy.disk.img` and its partition layout, with the ISO on a FAT32 data
+  partition. Ventoy booted, showed its menu, listed the ISO and booted it in
+  both UEFI modes. Ventoy's **legacy-BIOS** path and Secure Boot were not run;
+  Secure Boot was off in the report, and the EFI binary is unsigned as before.
+- **Installing onto the laptop's UFS disk was not tested.** The installer was
+  only opened (in a VM with no disk, where it correctly refuses).
+- **21 optional amdgpu blobs are still absent.** They are `*_cap.bin`,
+  `*_ip_discovery.bin`, `*_kicker.bin`, `*_toc.bin` and `*_mes.bin` files that
+  Debian's `firmware-amd-graphics` does not ship at all; the GCN/RDNA firmware
+  that older AMD machines need is complete.
+- **The `i915` blobs cost about 39 MB in the image.** The ISO grew from
+  1,349,664,768 to 1,388,429,312 bytes. Nothing was removed to make room, and
+  there is no extra service or daemon.
+
 ## Round 18.4: the launcher grid, and what it cannot promise
 
 - **Brave's own *Install app* menu item was not exercised.** Brave cannot be

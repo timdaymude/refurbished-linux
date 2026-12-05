@@ -428,7 +428,13 @@ insmod gfxterm
 insmod gfxmenu
 insmod png
 set gfxmode=auto,1920x1080,1600x900,1366x768,1024x768,800x600
-loadfont ($prefix)/fonts/unicode.pf2
+# $prefix is (memdisk) in this standalone image, where the font is embedded.
+# The same file is also shipped as /boot/grub/grub.cfg on the medium for chain
+# loaders (Ventoy's GRUB2 mode sources it), and there $prefix belongs to *their*
+# GRUB: a missing font must print nothing instead of aborting the menu.
+if [ -f ($prefix)/fonts/unicode.pf2 ]; then
+    loadfont ($prefix)/fonts/unicode.pf2
+fi
 
 # Graphics only if the mode really switches. If it does not, GRUB stays on its
 # text console: that is the working plain-text fallback, and it still boots.
@@ -611,6 +617,21 @@ EOF
         mmd -i "$WORK/efi.img" ::EFI ::EFI/BOOT
         mcopy -i "$WORK/efi.img" "$WORK/bootx64.efi" ::EFI/BOOT/BOOTX64.EFI
         cp "$WORK/efi.img" "$ISODIR/boot/grub/efi.img"
+
+        # ...and the same two files again in the ISO9660 tree, because a chain
+        # loader does not boot the El Torito image: Ventoy (and rEFInd, and
+        # anything else that loop-mounts the ISO as a file) can only see what
+        # is in the filesystem. Ventoy's UEFI mode looks for
+        # /EFI/BOOT/BOOTX64.EFI and its GRUB2 mode sources one of a fixed list
+        # of grub.cfg paths; with neither present it prints
+        #   No bootfile found for UEFI! Maybe the image does not support x64 UEFI
+        # and returns to its menu. Both files are the ones built above, so the
+        # firmware-visible boot entry and the one a chain loader finds are the
+        # same binary and the same menu.
+        install -d "$ISODIR/EFI/BOOT"
+        cp "$WORK/bootx64.efi" "$ISODIR/EFI/BOOT/BOOTX64.EFI"
+        cp "$WORK/bootx64.efi" "$ISODIR/EFI/boot/BOOTX64.EFI"
+        cp "$WORK/grub-efi.cfg" "$ISODIR/boot/grub/grub.cfg"
     else
         echo "grub x86_64-efi modules missing: building a BIOS-only ISO" >&2
     fi

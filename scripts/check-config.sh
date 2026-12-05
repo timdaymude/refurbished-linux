@@ -727,6 +727,27 @@ else
     err "Bluetooth volume can still be quantised or ignored by the earbuds"
 fi
 
+echo "== r18.5: Intel/AMD graphics firmware, and a UEFI entry a chain loader can see"
+# The GPU blobs are their own Debian packages and firmware-linux does not
+# depend on them. Without firmware-intel-graphics an Alder Lake-N laptop boots
+# and then wedges the GPU before it can set a mode (black screen, cursor).
+FW="$DISTRO/config/package-lists/refurb-firmware.list.chroot"
+if grep -qx 'firmware-intel-graphics' "$FW" && grep -qx 'firmware-amd-graphics' "$FW"; then
+    ok "the image ships the Intel i915/xe and AMD amdgpu firmware packages"
+else
+    err "the graphics firmware packages are missing from the firmware list"
+fi
+# A chain loader (Ventoy, rEFInd) mounts the ISO as a filesystem, so the EFI
+# binary and the GRUB config must be in the ISO9660 tree, not only inside the
+# El Torito image. Without them Ventoy prints
+#   No bootfile found for UEFI! Maybe the image does not support x64 UEFI
+if grep -q 'ISODIR/EFI/BOOT/BOOTX64.EFI' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'ISODIR/boot/grub/grub.cfg' "$ROOT/scripts/mkiso.sh"; then
+    ok "the EFI binary and grub.cfg are on the medium for chain loaders"
+else
+    err "only the El Torito image carries the UEFI boot files"
+fi
+
 echo "== no offline packagekit update daemon or indexer is enabled"
 # Only the units passed to mask() count. Round 18's stale-mask cleanup loop
 # mentions unattended-upgrades.service on purpose (it removes the /dev/null

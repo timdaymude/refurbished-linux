@@ -159,10 +159,10 @@ not inferred from a screenshot. "Login" means the serial console reached
 | --- | --- | --- | --- |
 | Optical, UEFI (OVMF) | El Torito image of the ISO | `live=[cd0] isofile=[]` | login |
 | Optical, BIOS (isolinux) | the ISO as a CD | (isolinux: no GRUB menu) | login |
-| USB image written with `dd`, UEFI | `.build/usb187.img` | (state line not captured) | login |
-| Ventoy 1.1.19, UEFI, normal mode | FAT32 data partition, ISO contiguous | `live=[] isofile=[reiso]` | login |
+| USB image written with `dd`, UEFI | `.build/usb187.img` | kernel from `cd0` | login |
+| Ventoy 1.1.19, UEFI, normal mode | FAT32 data partition, ISO contiguous | `live=[cd1] isofile=[reiso]` | login |
 | Ventoy 1.1.19, UEFI, GRUB2 mode | FAT32 data partition | `live=[loop] vtoyvdisk=[1]` | login |
-| **Ventoy 1.1.19, UEFI, normal mode** | **exFAT, ISO in 3 runs, run 1 = 600 MiB** | `live=[] isofile=[reiso]` | **login** |
+| **Ventoy 1.1.19, UEFI, normal mode** | **exFAT, ISO in 3 runs, run 1 = 600 MiB** | `live=[cd1] isofile=[reiso]` | **login** |
 | Boot diagnostics entry, preselected | the exFAT stick above | `isofile=[reiso]`, then reads | `OK` for kernel and initrd |
 
 Every row was run against the published image (`sha256 c1ff0f31…`), on sticks

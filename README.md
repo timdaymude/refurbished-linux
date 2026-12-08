@@ -42,6 +42,22 @@ icons, its own font, its own interaction model — running on top of the tiny
 
 **Verified**
 
+- `reawakening-os-0.3.0-r19.1-amd64.iso` builds end to end and is
+  **1,399,652,352 bytes** with SHA256
+  (`fccb5d775fa7eaaac0ae3bc10930efe18780cffc91e910bf61a8db8bcc3ab697`). r19.1 is
+  a **diagnostic** image, not a fix: the owner reports that r19 does not reach
+  the desktop on Larry while r18.7 does, and the two published images were
+  compared component by component before anything was changed. The kernel
+  binary (md5 `906ffe4b…`), the normal entry's kernel command line, the BIOS
+  menu, the live-boot and initramfs configuration, the systemd units and all
+  904 packages are identical; the initrds carry the same 863 entries including
+  `i915.ko` and `xhci-pci.ko`. No boot-path difference exists to bisect, so the
+  image is r19's rootfs **byte for byte** (the squashfs md5 matches inside both
+  ISOs) with one added entry in each menu: a trace boot that prints at
+  `loglevel=7`, turns the splash off, prints live-boot's device search, and
+  leaves out `console=ttyS0` so a phantom serial port cannot be the thing that
+  stalls it. It boots to the desktop in QEMU; Larry is the owner's test. See
+  `docs/round-19-1.md`.
 - `reawakening-os-0.3.0-r19-amd64.iso` builds end to end and is
   **1,399,652,352 bytes** with SHA256
   (`e14284c8474563af45fd3bafd088486e397f05a2e76fda72a851366baca6e8fa`). r19 is

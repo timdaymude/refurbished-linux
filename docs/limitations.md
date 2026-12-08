@@ -684,3 +684,30 @@ OS. It is ordered by how much it could hurt.
 - **Ventoy, direct USB boot, Craig and Larry were not re-run.** The ISO's menus,
   boot images and kernel/initrd are verified by the build's read-back; the boot
   paths themselves are r18.7's and unchanged.
+
+## Round 19.1 — the Larry boot report
+
+- **The cause of the Larry failure is not known, and r19.1 does not fix it.**
+  The two published images were compared directly: same kernel binary, same
+  command line on the normal entry, same modules in the initramfs, same 904
+  packages, same systemd units, same firmware. Nothing between the GRUB menu
+  and the compositor differs, so there is no boot-path change to bisect. r19.1
+  is r19's rootfs byte for byte with one added trace entry; it exists to name
+  the stage that stops, not to repair it.
+- **The three candidate explanations are untested on hardware.** They are, in
+  order of the evidence: the USB medium or port (the ACPI objects in the report
+  are the host controller's root hub, the one a boot stick is attached to), the
+  display/seat stage, or a change outside the image since the r18.7 test. Only
+  the owner's trace boot can separate them.
+- **`console=ttyS0` is on every entry and is unchanged from r18.7.** It is not a
+  regression, but it is the one parameter that could stall a boot on a machine
+  whose firmware describes a serial port that does not drain; the trace entry
+  omits it so the next test distinguishes that case. No default entry was
+  changed on the strength of a hypothesis.
+- **The trace entry was only booted in QEMU/OVMF** (to the desktop, with the
+  four workspace boxes). QEMU has no Intel graphics and no real USB stick, which
+  is precisely why it cannot reproduce the reported failure and why the earlier
+  rounds' tests did not catch it.
+- **Larry's installed r18.7 system was not touched, and no release was
+  replaced.** r18.7 and r18.8 remain published exactly as they were.
+

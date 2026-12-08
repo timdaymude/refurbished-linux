@@ -436,13 +436,14 @@ verify_iso() {
     # the menu a UEFI machine boots.
     for entry in "Start Reawakening OS" \
                  "Start Reawakening OS (safe graphics)" \
-                 "Start Reawakening OS (recovery text console)"; do
+                 "Start Reawakening OS (recovery text console)" \
+                 "Start Reawakening OS (trace boot)"; do
         grep -qF "menuentry \"$entry\"" "$tmp/grub.cfg" ||
             die "the GRUB menu has no \"$entry\" entry"
         grep -aqF "$entry" "$tmp/BOOTX64.EFI" ||
             die "the UEFI boot image does not carry the \"$entry\" entry"
     done
-    for label in live live-safe live-recovery; do
+    for label in live live-safe live-recovery live-trace; do
         grep -q "^LABEL $label\$" "$tmp/isolinux.cfg" ||
             die "the BIOS menu has no $label entry"
     done
@@ -577,6 +578,11 @@ LABEL live-nosplash
   MENU LABEL Start Reawakening OS (verbose boot)
   KERNEL /live/vmlinuz
   APPEND initrd=/live/initrd.img boot=live components console=tty0 console=ttyS0,115200 live-config.nottyautologin
+
+LABEL live-trace
+  MENU LABEL Start Reawakening OS (trace boot)
+  KERNEL /live/vmlinuz
+  APPEND initrd=/live/initrd.img boot=live components live-config.nottyautologin loglevel=7 plymouth.enable=0 systemd.show_status=1 debug
 
 LABEL live-diag
   MENU LABEL Memory report (support / benchmark boot)
@@ -992,6 +998,19 @@ menuentry "Start Reawakening OS (recovery text console)" {
 }
 menuentry "Start Reawakening OS (verbose boot)" {
     start_live ""
+}
+# A boot that says where it is, for a machine that stops before the desktop and
+# does not say why. Three things differ from the normal entry: every kernel and
+# systemd message is printed at loglevel=7 instead of the default warn level,
+# the graphical splash is off, and live-boot's own `debug` prints each device it
+# looks at for the squashfs. It also leaves `console=ttyS0` out on purpose: a
+# serial port that the firmware describes but that does not drain its FIFO can
+# stall a write, and this entry is the one that would still boot if that is what
+# is happening on the machine. Nothing else changes - same kernel, same initrd,
+# same squashfs - so a boot here and a failure with the normal entry is a
+# difference of these parameters alone.
+menuentry "Start Reawakening OS (trace boot)" {
+    start_live "loglevel=7 plymouth.enable=0 systemd.show_status=1 debug"
 }
 menuentry "Memory report (support / benchmark boot)" {
     start_live "quiet refurb.measure=1"

@@ -918,6 +918,26 @@ else
     err "the bootstrap cannot verify its archive even when a keyring exists"
 fi
 
+echo "== r19.1: a boot that reports where it stopped, in both menus"
+# A machine that stops before the desktop has to be diagnosable from its own
+# screen: the trace entry prints every stage, turns the splash off, and leaves
+# the serial console out so a phantom UART cannot be the thing that stalls it.
+if grep -q 'LABEL live-trace' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'menuentry "Start Reawakening OS (trace boot)"' "$ROOT/scripts/mkiso.sh"; then
+    ok "BIOS and UEFI menus both offer a trace boot"
+else
+    err "a boot that stops early still has no way to say which stage it reached"
+fi
+trace_entry=$(sed -n '/^LABEL live-trace/,/^$/p' "$ROOT/scripts/mkiso.sh")
+if printf '%s\n' "$trace_entry" | \
+       grep -q 'loglevel=7 plymouth.enable=0 systemd.show_status=1 debug' && \
+   printf '%s\n' "$trace_entry" | grep -q 'APPEND' && \
+   ! printf '%s\n' "$trace_entry" | grep -q 'console=ttyS0'; then
+    ok "the trace entry prints every stage and does not use the serial console"
+else
+    err "the trace entry does not show the stage it reached"
+fi
+
 echo ""
 if [ "$fail" -eq 0 ]; then
     echo "check-config: all checks passed"

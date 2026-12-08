@@ -59,10 +59,12 @@ pub fn layout(w: f32, h: f32) -> Layout {
     let heading = quick.bottom() + 12.0;
     let grid_top = heading + 16.0 + 8.0;
     // A scrollbar strip on the right is part of the viewport, not of a tile.
+    // 14 px, not 8: the owner could not grab a 3 px thumb with a mouse, and a
+    // track narrower than the thumb's own width leaves nothing to hit.
     let grid = render::rect(
         body.x(),
         grid_top,
-        (body.width() - 8.0).max(0.0),
+        (body.width() - 14.0).max(0.0),
         (body.bottom() - grid_top).max(0.0),
     );
     Layout {
@@ -267,12 +269,14 @@ fn applications_grid(cx: &mut Ctx, lay: &Layout) {
         }
     }
 
-    // A slim thumb, only when there is more than one screenful: it is how the
-    // grid says "there is more below" without a sentence.
+    // A thumb, only when there is more than one screenful: it is how the grid
+    // says "there is more below" without a sentence. Eleven pixels wide, which
+    // is a target a mouse or a touchpad can actually grab; the height is kept
+    // above one comfortable click as well.
     if total > visible {
-        let track = render::rect(area.right() + 3.0, area.y() + 2.0, 3.0, area.height() - 4.0);
-        render::round(cx.pm, track, 1.5, theme::line_soft());
-        let thumb_h = (track.height() * visible as f32 / total as f32).max(22.0);
+        let track = render::rect(area.right() + 3.0, area.y() + 2.0, 11.0, area.height() - 4.0);
+        render::round(cx.pm, track, 5.5, theme::line_soft());
+        let thumb_h = (track.height() * visible as f32 / total as f32).max(28.0);
         let last = total - visible;
         let travel = if last > 0 {
             (first.min(last) as f32) / last as f32
@@ -285,7 +289,7 @@ fn applications_grid(cx: &mut Ctx, lay: &Layout) {
             track.width(),
             thumb_h,
         );
-        render::round(cx.pm, thumb, 1.5, theme::ink_faint());
+        render::round(cx.pm, thumb, 5.5, theme::ink_faint());
     }
 }
 

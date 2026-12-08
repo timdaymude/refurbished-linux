@@ -1,0 +1,18 @@
+# Accounts Cockpit refuses to log in as, one per line.
+#
+# root is Cockpit's own default and stays here.
+#
+# refurb is the live medium's desktop account. It has no password by design
+# (0500-session.hook.chroot runs `passwd -d refurb`) and it holds passwordless
+# sudo, because the live session is already an unauthenticated physical
+# session started by tty1 autologin. Cockpit's login page goes through PAM, and
+# PAM's nullok would accept an empty password for an account like this, so with
+# the network listener enabled the combination would be an unauthenticated
+# administrator login for the whole local network. Making the account not a
+# login at all removes that path rather than relying on the listener staying
+# off.
+#
+# Both installers rewrite this file to contain only `root` on the installed
+# system, whose account has a real password and must be able to use Cockpit.
+root
+refurb

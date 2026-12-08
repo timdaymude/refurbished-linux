@@ -42,6 +42,25 @@ icons, its own font, its own interaction model — running on top of the tiny
 
 **Verified**
 
+- `reawakening-os-0.3.0-r19-amd64.iso` builds end to end and is
+  **1,399,652,352 bytes** with SHA256
+  (`e14284c8474563af45fd3bafd088486e397f05a2e76fda72a851366baca6e8fa`). r19 is
+  the safety and stability round. Cockpit refuses an account with no password
+  (`refurb-cockpit on` says so instead of opening a login page, and the live
+  account is not a Cockpit login at all), and the live account cannot survive
+  an install quietly: the terminal installer treats its removal as fatal, and
+  Calamares runs a verification job after removing it that fails the install
+  rather than showing "finished". The installer measures the space it needs
+  from the image (3.83 GB unpacked here) and refuses a 4 GiB disk *before*
+  writing anything — a QEMU test confirmed the disk was still blank afterwards.
+  Safe Graphics now carries into the installed menu **only when it was chosen**
+  (read from `/proc/cmdline`, no hardware detection), so Craig and Larry are
+  untouched. The desktop gains four unnumbered, MATE-style workspace boxes at
+  the far-left of the bar (click to switch, `Super+1..4`) and an 11 px launcher
+  scrollbar. The ISO build now deletes the old boot tree, fails on a failed
+  bootloader, and reads the produced ISO back before hashing it. Everything was
+  tested in QEMU; the HP install, Craig and Larry are the owner's to confirm.
+  See `docs/round-19.md`.
 - `reawakening-os-0.3.0-r18.8-amd64.iso` builds end to end and is
   **1,388,429,312 bytes** with SHA256
   (`9ded7a43a8f5d042db4bc784d22b7b43467eb97a620d50afe9f84eb887bb23a8`). r18.8 is

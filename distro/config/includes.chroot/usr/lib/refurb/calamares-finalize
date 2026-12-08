@@ -4,6 +4,11 @@
 # tested r13 post-install work that Calamares' generic modules do not do:
 # remove live-only privileges, carry the live desktop preferences to the new
 # account, enable Cockpit, and rebuild the initramfs without live-boot.
+#
+# Failures are fatal. The r18.7 audit found this script ending in `exit 0`
+# whatever happened, so a run whose initramfs never built still showed the
+# "finished" page. Calamares treats a non-zero shellprocess exit as a failed
+# job, which is exactly what a broken installation should look like.
 set -u
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
@@ -11,11 +16,24 @@ export PATH
 # This runs chrooted into the target, so / is the installed system.
 LIVE_USER=refurb
 
+failed() {
+    printf 'calamares-finalize: %s\n' "$*" >&2
+    exit 1
+}
+
 # The live medium's passwordless sudo and the installer itself belong to the
 # live session only.
 rm -f /etc/sudoers.d/50-refurb-live /etc/sudoers.d/refurb-live
 rm -f /usr/lib/refurb/refurb-install /usr/bin/refurb-install \
       /usr/share/applications/refurb-install.desktop
+
+# The live account is not a possible Cockpit login: it has no password and
+# passwordless sudo, and PAM's nullok would accept an empty password on
+# Cockpit's login page. The installed account has a real password and must be
+# able to log in, so only root stays disallowed, which is how Cockpit ships.
+if [ -f /etc/cockpit/disallowed-users ]; then
+    printf 'root\n' >/etc/cockpit/disallowed-users
+fi
 
 # The live desktop's "Install Reawakening OS" shortcut belongs to the live
 # medium only. Calamares builds the installed account from /etc/skel, so the
@@ -34,7 +52,9 @@ rm -rf /etc/live /lib/live
 rm -f /etc/initramfs-tools/hooks/live /etc/initramfs-tools/scripts/live
 
 # Find the account Calamares created (the only uid >= 1000 that is not the
-# live account) and copy the live session's Reawakening settings into it.
+# live account) and copy the live session's Reawakening settings into it. This
+# is a preference copy, not a requirement: a machine that boots with default
+# settings is still installed correctly.
 NEW_USER=$(awk -F: -v live="$LIVE_USER" '$3 >= 1000 && $3 < 60000 && $1 != live {print $1; exit}' /etc/passwd)
 if [ -n "$NEW_USER" ] && [ -d "/home/$LIVE_USER" ]; then
     new_home="/home/$NEW_USER"
@@ -57,15 +77,44 @@ ln -sf /usr/lib/systemd/system/cockpit.socket \
 # /etc/resolv.conf in the live image is a symlink into the running system.
 rm -f /etc/resolv.conf
 
-# The installed system boots from its own initramfs, without live-boot.
-update-initramfs -u -k all
+# Safe graphics is a choice, not a hardware classification. The live menu
+# offers "safe graphics" and "recovery text console" as separate entries, and
+# both boot with module_blacklist=nouveau on the kernel command line; /proc is
+# the live kernel's, bind-mounted into this chroot, so the parameter is the one
+# the person actually booted with. Carrying it into the installed menu keeps
+# the machine booting the way the person just watched it boot. A normal boot
+# carries no such parameter and the installed system is left alone.
+if grep -q 'module_blacklist=nouveau' /proc/cmdline 2>/dev/null; then
+    if [ -f /etc/default/grub ]; then
+        if ! grep -q 'module_blacklist=nouveau' /etc/default/grub; then
+            sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT="\(.*\)"/GRUB_CMDLINE_LINUX_DEFAULT="\1 module_blacklist=nouveau modprobe.blacklist=nouveau"/' \
+                /etc/default/grub ||
+                failed "could not add the safe-graphics parameters to /etc/default/grub"
+        fi
+        printf 'calamares-finalize: safe graphics was chosen; the installed menu keeps nouveau disabled\n'
+    else
+        printf 'calamares-finalize: safe graphics was chosen but /etc/default/grub is missing\n' >&2
+    fi
+fi
+
+# The installed system boots from its own initramfs, without live-boot. Without
+# one the disk is unbootable, so this is the one step that must not be allowed
+# to fail quietly.
+if ! update-initramfs -u -k all; then
+    failed "update-initramfs failed; the installed system has no usable initramfs"
+fi
+if ! ls /boot/initrd.img-* >/dev/null 2>&1; then
+    failed "no initramfs was produced in /boot"
+fi
 
 # Rebuild the boot menu from the shipped /etc/default/grub, which is what puts
 # the Reawakening theme on the installed system's GRUB. Calamares may write the
 # menu through grub-install without reading the defaults, so this runs after
 # the bootloader job and produces the same menu the live medium shows.
 if command -v update-grub >/dev/null 2>&1; then
-    update-grub >/dev/null 2>&1 || echo "WARNING: update-grub failed" >&2
+    update-grub || failed "update-grub failed; the disk has the system but no working boot menu"
+else
+    failed "update-grub is missing; the installed system would have no boot menu"
 fi
 
 exit 0

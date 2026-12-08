@@ -12,6 +12,20 @@
     <primarySelection>true</primarySelection>
   </core>
 
+  <!-- Four workspaces, created at login so the bar's four boxes are real
+       workspaces from the first frame instead of a promise of one. The popup
+       is off: the bar itself shows which workspace is active, and a second
+       indicator in the middle of the screen on every switch is noise. -->
+  <desktops>
+    <popupTime>0</popupTime>
+    <names>
+      <name>Desktop 1</name>
+      <name>Desktop 2</name>
+      <name>Desktop 3</name>
+      <name>Desktop 4</name>
+    </names>
+  </desktops>
+
   <!-- New windows open on the output under the pointer. That is what makes a
        launch stay on the screen it was started from: the launcher, taskbar and
        desktop icons are all pointer-driven, so a click on monitor 2 has the
@@ -188,6 +202,15 @@
     <keybind key="W-F10">
       <action name="Execute"><command>/usr/lib/refurb/refurb-control volume up</command></action>
     </keybind>
+    <!-- Workspaces. These are the same four workspaces as the boxes at the
+         left end of the bar: a click and a key both ask labwc, so the two can
+         never disagree about which workspace is showing. -->
+    <keybind key="W-1"><action name="GoToDesktop" to="1" /></keybind>
+    <keybind key="W-2"><action name="GoToDesktop" to="2" /></keybind>
+    <keybind key="W-3"><action name="GoToDesktop" to="3" /></keybind>
+    <keybind key="W-4"><action name="GoToDesktop" to="4" /></keybind>
+    <keybind key="C-A-Left"><action name="GoToDesktop" to="left" wrap="yes" /></keybind>
+    <keybind key="C-A-Right"><action name="GoToDesktop" to="right" wrap="yes" /></keybind>
   </keyboard>
 
   <mouse>

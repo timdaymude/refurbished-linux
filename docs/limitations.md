@@ -649,3 +649,38 @@ OS. It is ordered by how much it could hurt.
   wallpaper picker and the desktop shortcuts are unchanged from r17.2.
 - **Craig's Chromebook and a second physical monitor** remain untested. The USB
   boot fixes are r17.2's and were not changed.
+
+## r19 (safety, build, workspaces)
+
+- **The workspace occupancy indicator is derived, not reported.**
+  `ext-workspace-unstable-v1` says which workspace is active, not which ones
+  hold windows. The shell files a window under the workspace that was showing
+  when it appeared or when it was last focused, so opening and closing are
+  exact; a window moved with `SendToDesktop` keeps its old box occupied until it
+  is next focused on its new workspace. Everywhere else the four boxes are the
+  real thing, because they come from the compositor.
+- **Clicking a workspace box, the `Super+1..4` / `Ctrl+Alt+Arrow` keybinds,
+  multiple monitors and suspend/resume were not exercised in these tests.** The
+  screenshots show the boxes and the active highlight; the occupied state was
+  driven in a headless labwc harness. The click path calls the same
+  `activate()` request that was verified there.
+- **The launcher memory leak was not reproduced and is therefore not fixed.**
+  Two hundred launcher cycles and sixty launcher + quick-settings cycles against
+  real labwc left RSS, file descriptors and memfd counts flat (the only growth
+  was the buffer pair while a panel is open, returned on close, and the one-time
+  icon catalogue). If the audit's 8 MB figure was sampled during opens, it was
+  measuring that buffer pair. Re-measuring on the audit's own hardware would
+  settle it.
+- **No clean Calamares installation was made this round.** `calamares-verify`
+  was tested in its failing direction (chrooted on the live tree: six named
+  problems, exit 1); the passing direction, the rewritten Cockpit deny list on
+  an installed system, and the installed Safe Graphics menu need a real install.
+  The terminal installer's size check and account removal were tested on the
+  live medium.
+- **The HP Pavilion's installed system is still unverified.** Safe Graphics
+  reaches the live desktop on the machine; whether the installed menu keeps
+  `module_blacklist=nouveau` after an install started from that entry is the
+  owner's test.
+- **Ventoy, direct USB boot, Craig and Larry were not re-run.** The ISO's menus,
+  boot images and kernel/initrd are verified by the build's read-back; the boot
+  paths themselves are r18.7's and unchanged.

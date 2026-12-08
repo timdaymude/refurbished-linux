@@ -37,6 +37,7 @@ LD_LIBRARY_PATH="$TOOLBOX/usr/lib/x86_64-linux-gnu:$TOOLBOX/lib/x86_64-linux-gnu
 export LD_LIBRARY_PATH
 
 say() { printf '\n=== %s\n' "$*"; }
+die() { printf 'mkiso: %s\n' "$*" >&2; exit 1; }
 
 # Run a command as uid 0 inside a user namespace, with /proc available.
 as_root() {
@@ -72,9 +73,29 @@ stage_bootstrap() {
     # Only one uid is mapped in the user namespace, so nothing may chown to a
     # service group. Ownership is normalised to root when the squashfs is built
     # (-all-root), which is what the live system needs anyway.
+    #
+    # Verification of the bootstrap: debootstrap checks the archive's Release
+    # signature when it is given the Debian keyring, and --no-check-gpg is only
+    # the fallback for a toolbox assembled without one. Say which is in use, so
+    # an unverified bootstrap is visible in the build log instead of implicit.
+    debootstrap_verify=--no-check-gpg
+    for keyring in "$TOOLBOX/usr/share/keyrings/debian-archive-keyring.gpg" \
+                   "$TOOLBOX/usr/share/keyrings/debian-keyring.gpg"; do
+        if [ -s "$keyring" ]; then
+            debootstrap_verify="--keyring=$keyring"
+            echo "bootstrap: verifying $SUITE against $(basename "$keyring")"
+            break
+        fi
+    done
+    if [ "$debootstrap_verify" = --no-check-gpg ]; then
+        echo "WARNING: no Debian archive keyring in $TOOLBOX/usr/share/keyrings," >&2
+        echo "         so the bootstrap archive is fetched without signature" >&2
+        echo "         verification. Install debian-archive-keyring in the toolbox" >&2
+        echo "         to check it." >&2
+    fi
     as_root env DEBOOTSTRAP_DIR="$TOOLBOX/usr/share/debootstrap" \
         EXTRACT_DEB_TAR_OPTIONS="--no-same-owner" TAR_OPTIONS="--no-same-owner" \
-        "$DEB" --foreign --variant=minbase --arch=amd64 --no-check-gpg \
+        "$DEB" --foreign --variant=minbase --arch=amd64 $debootstrap_verify \
         --components=main,contrib,non-free,non-free-firmware \
         "$SUITE" "$ROOTFS" "$MIRROR"
 }
@@ -310,20 +331,186 @@ stage_squashfs() {
     "$ROOT/scripts/setuid-restore.sh" "$ROOTFS"
     "$ROOT/scripts/setuid-restore.sh" "$ROOTFS" --verify
 
+    # The staged live files are rebuilt every time, never refreshed in place: a
+    # previous round's kernel left beside this round's initrd is a kernel and an
+    # initrd that do not belong together, and a stale unpacked-size would make
+    # the installer refuse a disk for the wrong reason. live/ is the one
+    # directory the iso stage keeps, so it is cleared here.
+    rm -rf "$ISODIR/live"
     install -d "$ISODIR/live"
-    cp "$ROOTFS/boot/vmlinuz-"* "$ISODIR/live/vmlinuz"
-    cp "$ROOTFS/boot/initrd.img-"* "$ISODIR/live/initrd.img"
+
+    # Exactly one kernel and one initrd. With two, the old `cp vmlinuz-*` fails
+    # after the tree has been assembled, and with a leftover boot file the medium
+    # and the installed system can disagree about which one they are.
+    set -- "$ROOTFS"/boot/vmlinuz-*
+    [ "$#" -eq 1 ] && [ -f "$1" ] ||
+        die "expected exactly one kernel in $ROOTFS/boot, found $#; run the configure stage first"
+    KERNEL_IMAGE=$1
+    set -- "$ROOTFS"/boot/initrd.img-*
+    [ "$#" -eq 1 ] && [ -f "$1" ] ||
+        die "expected exactly one initrd in $ROOTFS/boot, found $#; run the configure stage first"
+    INITRD_IMAGE=$1
+    cp "$KERNEL_IMAGE" "$ISODIR/live/vmlinuz" || die "could not stage $KERNEL_IMAGE"
+    cp "$INITRD_IMAGE" "$ISODIR/live/initrd.img" || die "could not stage $INITRD_IMAGE"
+
     rm -f "$WORK/filesystem.squashfs"
     mksquashfs "$ROOTFS" "$WORK/filesystem.squashfs" \
         -comp zstd -Xcompression-level 19 -b 1M -no-progress -wildcards -all-root \
         -e 'tmp/*' -e 'var/cache/apt/*' -e 'var/lib/apt/lists/*' \
-        -e 'root/*' -e 'proc/*' -e 'sys/*' -e 'dev/*' -e 'run/*'
-    cp "$WORK/filesystem.squashfs" "$ISODIR/live/filesystem.squashfs"
+        -e 'root/*' -e 'proc/*' -e 'sys/*' -e 'dev/*' -e 'run/*' \
+        > "$WORK/squashfs.log" 2>&1 || {
+        cat "$WORK/squashfs.log" >&2
+        die "mksquashfs failed; no filesystem was written"
+    }
+    grep -E 'Filesystem size|uncompressed filesystem size' "$WORK/squashfs.log" || true
+    cp "$WORK/filesystem.squashfs" "$ISODIR/live/filesystem.squashfs" ||
+        die "could not stage the squashfs into $ISODIR/live"
+
+    # live/unpacked-size: how many bytes the installed system needs once the
+    # squashfs is unpacked. The installer reads it to refuse an undersized disk
+    # before it erases anything, so it has to be the size mksquashfs actually
+    # measured, not a ratio applied to the compressed image.
+    unpacked_kb=$(awk '/% of uncompressed filesystem size/ {
+                          gsub(/[()]/, ""); print $6; exit
+                      }' "$WORK/squashfs.log")
+    case $unpacked_kb in '' | *[!0-9.]*) unpacked_kb= ;; esac
+    if [ -n "$unpacked_kb" ]; then
+        unpacked_bytes=$(awk -v kb="$unpacked_kb" 'BEGIN { printf "%.0f", kb * 1024 }')
+    else
+        # An older mksquashfs does not print the uncompressed size. Sum the
+        # files the squashfs keeps instead: a lower bound on the unpacked tree,
+        # and the installer adds its own free-space allowance on top.
+        unpacked_bytes=$(find "$ROOTFS" -xdev \
+            \( -path "$ROOTFS/tmp/*" -o -path "$ROOTFS/var/cache/apt/*" \
+               -o -path "$ROOTFS/var/lib/apt/lists/*" -o -path "$ROOTFS/root/*" \
+               -o -path "$ROOTFS/proc/*" -o -path "$ROOTFS/sys/*" \
+               -o -path "$ROOTFS/dev/*" -o -path "$ROOTFS/run/*" \) -prune -o \
+            -type f -printf '%s\n' 2>/dev/null |
+            awk '{ s += $1 } END { printf "%.0f", s }')
+    fi
+    case $unpacked_bytes in '' | *[!0-9]*) die "could not measure the unpacked filesystem size" ;; esac
+    [ "$unpacked_bytes" -gt 0 ] || die "the unpacked filesystem size came out as zero"
+    printf '%s\n' "$unpacked_bytes" > "$ISODIR/live/unpacked-size"
+    echo "unpacked size: $unpacked_bytes bytes"
     du -h "$ISODIR/live/filesystem.squashfs"
+}
+
+# ------------------------------------------------------------ verification ---
+# Check the ISO file that was just written, not the tree it was made from.
+# Every item below has been shipped wrong at least once: a menu without an
+# entry, an ISO whose /live/vmlinuz came from an older build, a squashfs with no
+# initrd beside it. The checks below are the only ones that see the finished
+# artifact, so a build that gets this far and fails is a build that would have
+# been published broken.
+iso_file_size() {
+    xorriso -indev "$1" -find "$2" -type f -exec lsdl 2>/dev/null |
+        awk -v want="'$2'" '$NF == want { print $5; exit }'
+}
+
+iso_extract() {
+    xorriso -osirrox on -indev "$1" -extract "$2" "$3" >/dev/null 2>&1
+}
+
+verify_iso() {
+    iso=$1
+    say "verify $iso"
+    [ -s "$iso" ] || die "the ISO was not written"
+    iso_bytes=$(wc -c < "$iso")
+    [ "$iso_bytes" -gt $((700 * 1024 * 1024)) ] ||
+        die "the ISO is only $iso_bytes bytes; it cannot hold a live system"
+
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT INT TERM HUP
+
+    iso_extract "$iso" /boot/grub/grub.cfg "$tmp/grub.cfg" ||
+        die "the ISO has no /boot/grub/grub.cfg"
+    iso_extract "$iso" /isolinux/isolinux.cfg "$tmp/isolinux.cfg" ||
+        die "the ISO has no /isolinux/isolinux.cfg"
+    iso_extract "$iso" /EFI/BOOT/BOOTX64.EFI "$tmp/BOOTX64.EFI" ||
+        die "the ISO has no /EFI/BOOT/BOOTX64.EFI"
+    iso_extract "$iso" /live/unpacked-size "$tmp/unpacked-size" ||
+        die "the ISO has no /live/unpacked-size"
+
+    # Both menus, entry by entry. The EFI binary embeds its own copy of the menu,
+    # so it is checked as a binary: a menu that exists only on the medium is not
+    # the menu a UEFI machine boots.
+    for entry in "Start Reawakening OS" \
+                 "Start Reawakening OS (safe graphics)" \
+                 "Start Reawakening OS (recovery text console)"; do
+        grep -qF "menuentry \"$entry\"" "$tmp/grub.cfg" ||
+            die "the GRUB menu has no \"$entry\" entry"
+        grep -aqF "$entry" "$tmp/BOOTX64.EFI" ||
+            die "the UEFI boot image does not carry the \"$entry\" entry"
+    done
+    for label in live live-safe live-recovery; do
+        grep -q "^LABEL $label\$" "$tmp/isolinux.cfg" ||
+            die "the BIOS menu has no $label entry"
+    done
+
+    # Kernel, initrd and squashfs as sizes inside the ISO, compared with the
+    # files this build staged. A difference means the ISO carries a file from
+    # another build, which is what a stale staging tree produces.
+    for pair in "vmlinuz:$ISODIR/live/vmlinuz" \
+                "initrd.img:$ISODIR/live/initrd.img" \
+                "filesystem.squashfs:$ISODIR/live/filesystem.squashfs"; do
+        name=${pair%%:*}
+        staged=${pair#*:}
+        [ -s "$staged" ] || die "$staged is missing or empty"
+        in_iso=$(iso_file_size "$iso" "/live/$name")
+        want=$(wc -c < "$staged")
+        [ -n "$in_iso" ] || die "the ISO has no /live/$name"
+        [ "$in_iso" = "$want" ] ||
+            die "/live/$name is $in_iso bytes in the ISO but $want bytes in this build"
+    done
+
+    # The kernel and initrd in the ISO must be the pair in the build tree: a
+    # kernel from one build with an initrd from another boots to a prompt, and a
+    # tree with two of either means the ISO carries only one of them.
+    set -- "$ROOTFS"/boot/vmlinuz-*
+    [ "$#" -eq 1 ] || die "the build tree has $# kernels; the ISO can only carry one"
+    [ "$(wc -c < "$1")" = "$(wc -c < "$ISODIR/live/vmlinuz")" ] ||
+        die "/live/vmlinuz is not the kernel in $ROOTFS/boot"
+    set -- "$ROOTFS"/boot/initrd.img-*
+    [ "$#" -eq 1 ] || die "the build tree has $# initrds; the ISO can only carry one"
+    [ "$(wc -c < "$1")" = "$(wc -c < "$ISODIR/live/initrd.img")" ] ||
+        die "/live/initrd.img is not the initrd in $ROOTFS/boot"
+
+    unpacked=$(cat "$tmp/unpacked-size")
+    case $unpacked in '' | *[!0-9]*) die "/live/unpacked-size is not a number" ;; esac
+    [ "$unpacked" -gt $((1024 * 1024 * 1024)) ] ||
+        die "/live/unpacked-size ($unpacked) is too small to be this image"
+
+    # The two El Torito boot images and the isohybrid MBR/GPT are what make this
+    # one file boot from a CD, a dd-written stick and a Ventoy stick.
+    xorriso -indev "$iso" -report_el_torito plain 2>/dev/null |
+        grep -q 'El Torito img path :   1  /isolinux/isolinux.bin' ||
+        die "the ISO has no BIOS El Torito boot image"
+    xorriso -indev "$iso" -report_el_torito plain 2>/dev/null |
+        grep -q 'El Torito img path :   2  /boot/grub/efi.img' ||
+        die "the ISO has no UEFI El Torito boot image"
+    xorriso -indev "$iso" -report_system_area plain 2>/dev/null |
+        grep -q 'isohybrid' ||
+        die "the ISO has no isohybrid MBR"
+
+    trap - EXIT INT TERM HUP
+    rm -rf "$tmp"
+    echo "verified: menus, boot images, kernel/initrd/squashfs and unpacked-size"
 }
 
 # -------------------------------------------------------------------- iso ---
 stage_iso() {
+    # r19: boot artifacts are rebuilt, never reused. A build whose GRUB step
+    # failed used to leave the previous round's bootx64.efi and efi.img in
+    # $WORK, and the next run copied them into a new ISO while the rest of the
+    # image was new. live/ is kept: it is this round's kernel, initrd and
+    # squashfs, and it is checked here so an ISO is never assembled around a
+    # missing or empty file.
+    for f in vmlinuz initrd.img filesystem.squashfs unpacked-size; do
+        [ -s "$ISODIR/live/$f" ] ||
+            die "$ISODIR/live/$f is missing or empty; run the squashfs stage first"
+    done
+    rm -rf "$ISODIR/isolinux" "$ISODIR/boot" "$ISODIR/EFI" "$ISODIR/boot-theme"
+    rm -f "$WORK/bootx64.efi" "$WORK/efi.img" "$WORK/grub-efi.cfg"
     say "boot loaders"
     install -d "$ISODIR/isolinux" "$ISODIR/boot/grub" "$ISODIR/EFI/boot"
 
@@ -337,8 +524,15 @@ stage_iso() {
     # The BIOS menu is drawn by syslinux's graphical menu when its module is
     # present, and by the plain text menu when it is not: the image must boot
     # either way, so the module choice is made here, not assumed.
-    MENU_UI=menu.c32
+    # A menu module is what draws the BIOS menu; without one syslinux boots to a
+    # "boot:" prompt and the medium is unusable on a legacy machine.
+    MENU_UI=
     [ -f "$SYSLINUX_DIR/vesamenu.c32" ] && MENU_UI=vesamenu.c32
+    if [ -z "$MENU_UI" ] && [ -f "$SYSLINUX_DIR/menu.c32" ]; then
+        MENU_UI=menu.c32
+    fi
+    [ -n "$MENU_UI" ] ||
+        die "no syslinux menu module in $SYSLINUX_DIR (menu.c32 or vesamenu.c32 is required)"
 
     install -d "$ISODIR/boot-theme"
     cp "$DISTRO/config/boot-theme/isolinux.png" "$ISODIR/boot-theme/"
@@ -912,15 +1106,25 @@ EOF
             --modules="part_gpt part_msdos fat exfat ext2 ntfs iso9660 udf normal linux search search_fs_uuid search_fs_file search_label test configfile echo sleep loopback all_video efi_gop efi_uga video_bochs video_cirrus gfxterm gfxmenu png font gfxterm_background" \
             --locales="" --fonts="unicode" --themes="" \
             --output="$WORK/bootx64.efi" \
-            "boot/grub/grub.cfg=$WORK/grub-efi.cfg" $theme_files || echo "grub-mkstandalone failed: BIOS-only ISO" >&2
+            "boot/grub/grub.cfg=$WORK/grub-efi.cfg" $theme_files ||
+            die "grub-mkstandalone failed: the UEFI boot image could not be built"
+    else
+        [ "${ALLOW_BIOS_ONLY:-0}" = 1 ] ||
+            die "the x86_64-efi GRUB modules are missing from $GRUB_MOD, so this build would produce a BIOS-only ISO (set ALLOW_BIOS_ONLY=1 to allow that)"
+        echo "ALLOW_BIOS_ONLY=1: building a BIOS-only ISO" >&2
     fi
     if [ -f "$WORK/bootx64.efi" ]; then
         rm -f "$WORK/efi.img"
-        dd if=/dev/zero of="$WORK/efi.img" bs=1M count=10 status=none
-        mkfs.vfat -n REAWAKENING "$WORK/efi.img" >/dev/null
-        mmd -i "$WORK/efi.img" ::EFI ::EFI/BOOT
-        mcopy -i "$WORK/efi.img" "$WORK/bootx64.efi" ::EFI/BOOT/BOOTX64.EFI
-        cp "$WORK/efi.img" "$ISODIR/boot/grub/efi.img"
+        dd if=/dev/zero of="$WORK/efi.img" bs=1M count=10 status=none ||
+            die "could not create the EFI El Torito image"
+        mkfs.vfat -n REAWAKENING "$WORK/efi.img" >/dev/null ||
+            die "mkfs.vfat failed on the EFI image"
+        mmd -i "$WORK/efi.img" ::EFI ::EFI/BOOT ||
+            die "could not create EFI/BOOT inside the EFI image"
+        mcopy -i "$WORK/efi.img" "$WORK/bootx64.efi" ::EFI/BOOT/BOOTX64.EFI ||
+            die "could not copy BOOTX64.EFI into the EFI image"
+        cp "$WORK/efi.img" "$ISODIR/boot/grub/efi.img" ||
+            die "could not stage the EFI image"
 
         # ...and the same two files again in the ISO9660 tree, because a chain
         # loader does not boot the El Torito image: Ventoy (and rEFInd, and
@@ -937,7 +1141,7 @@ EOF
         cp "$WORK/bootx64.efi" "$ISODIR/EFI/boot/BOOTX64.EFI"
         cp "$WORK/grub-efi.cfg" "$ISODIR/boot/grub/grub.cfg"
     else
-        echo "grub x86_64-efi modules missing: building a BIOS-only ISO" >&2
+        echo "ALLOW_BIOS_ONLY=1: the ISO will have no UEFI boot entry" >&2
     fi
 
     say "xorriso"
@@ -971,7 +1175,10 @@ EOF
         --sort-weight 1000 /live/vmlinuz \
         --sort-weight 900 /live/initrd.img \
         -output "$ROOT/$ISO_NAME" \
-        "$ISODIR"
+        "$ISODIR" ||
+        die "xorriso failed: no ISO was written"
+
+    verify_iso "$ROOT/$ISO_NAME"
 
     say "result"
     ls -l "$ROOT/$ISO_NAME"

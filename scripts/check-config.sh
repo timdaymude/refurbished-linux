@@ -867,14 +867,55 @@ if grep -q 'module_blacklist=nouveau modprobe.blacklist=nouveau nomodeset' "$ROO
 else
     err "the recovery entry can go black the same way the normal one does"
 fi
-# The installed system needs the same choice, but only on a hybrid machine: a
-# desktop whose only display controller is NVIDIA needs nouveau to draw at all.
-if grep -q 'nvidia_display=1' "$INC/usr/lib/refurb/refurb-install" && \
-   grep -q 'other_display=1' "$INC/usr/lib/refurb/refurb-install" && \
-   grep -q 'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash\$GPU_CMDLINE"' "$INC/usr/lib/refurb/refurb-install"; then
-    ok "the installer adds the block on hybrid graphics only"
+# The installed system needs the same choice, but r19 changed the trigger: the
+# block is carried over when the user booted the safe-graphics entry, not
+# because the hardware looks hybrid. A desktop whose only display controller is
+# NVIDIA needs nouveau to draw at all, and a hybrid machine that booted normally
+# must not be altered behind its owner's back, so hardware detection alone may
+# not add the parameters.
+if grep -q 'module_blacklist=nouveau' "$INC/usr/lib/refurb/refurb-install" && \
+   ! grep -q 'nvidia_display=1' "$INC/usr/lib/refurb/refurb-install"; then
+    ok "the installed system blocks nouveau only when safe graphics was chosen"
 else
-    err "an installed hybrid machine would boot with nouveau again"
+    err "the installer still decides from the hardware instead of the chosen entry"
+fi
+
+echo "== r19: the ISO that is tested is the ISO that is built"
+# The build findings of the audit, in the form a grep can check. Each of these
+# was a way to produce an image that looked complete and was not.
+if grep -q 'rm -rf "$ISODIR/isolinux" "$ISODIR/boot" "$ISODIR/EFI" "$ISODIR/boot-theme"' \
+        "$ROOT/scripts/mkiso.sh"; then
+    ok "the iso stage clears the boot tree before generating it"
+else
+    err "boot artifacts from an earlier build can survive into a new ISO"
+fi
+
+if ! grep -q 'grub-mkstandalone failed: BIOS-only ISO' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'die "grub-mkstandalone failed' "$ROOT/scripts/mkiso.sh"; then
+    ok "a failed grub-mkstandalone stops the build"
+else
+    err "the build carries on after grub-mkstandalone fails"
+fi
+
+if grep -q 'verify_iso "$ROOT/$ISO_NAME"' "$ROOT/scripts/mkiso.sh"; then
+    ok "the finished ISO is read back and checked before it is reported"
+else
+    err "the ISO is published without being verified"
+fi
+
+# The installer refuses an undersized disk from this file, so it has to be
+# written from the size mksquashfs measured, next to the squashfs it describes.
+if grep -q 'live/unpacked-size' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'uncompressed filesystem size' "$ROOT/scripts/mkiso.sh"; then
+    ok "the ISO carries live/unpacked-size from mksquashfs's own measurement"
+else
+    err "the installer has no measured unpacked size to check a disk against"
+fi
+
+if grep -q 'debootstrap_verify="--keyring=' "$ROOT/scripts/mkiso.sh"; then
+    ok "debootstrap verifies the archive when the toolbox has its keyring"
+else
+    err "the bootstrap cannot verify its archive even when a keyring exists"
 fi
 
 echo ""

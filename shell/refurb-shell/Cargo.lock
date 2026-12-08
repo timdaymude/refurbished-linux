@@ -420,14 +420,17 @@ dependencies = [
 name = "refurb-shell"
 version = "0.3.0"
 dependencies = [
+ "bitflags 2.13.2",
  "fontdue",
  "image",
  "inotify",
  "libloading",
  "tiny-skia",
+ "wayland-backend",
  "wayland-client",
  "wayland-protocols 0.31.2",
  "wayland-protocols-wlr",
+ "wayland-scanner",
 ]
 
 [[package]]

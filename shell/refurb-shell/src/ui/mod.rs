@@ -194,6 +194,8 @@ pub enum Action {
     DeskRenameCommit,
     DeskRenameCancel,
     ActivateToplevel(usize),
+    /// A click on one of the bar's workspace boxes: show that workspace.
+    Workspace(usize),
     SearchWeb,
     QuickToggle,
     QuickClose,
@@ -405,6 +407,24 @@ pub fn bar_is_bottom() -> bool {
         .unwrap_or(true)
 }
 
+/// How many workspace boxes the bar draws. The compositor is configured with
+/// exactly this many desktops (see labwc `rc.xml`), and the owner asked for
+/// four always-visible boxes rather than a list that grows with the session.
+pub const WORKSPACE_BOXES: usize = 4;
+
+/// The compositor's workspaces, as the bar draws them.
+///
+/// `count` is what the compositor reported; zero means it has no workspace
+/// protocol and the bar draws nothing at all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WorkspaceState {
+    pub count: usize,
+    pub active: usize,
+    /// One flag per box: the workspace has at least one window. Derived from
+    /// the windows the shell sees; see `Session::refresh_workspaces`.
+    pub occupied: [bool; WORKSPACE_BOXES],
+}
+
 #[derive(Clone, Debug)]
 pub struct State {
     pub view: Surface,
@@ -440,6 +460,8 @@ pub struct State {
     pub taskbar: Vec<usize>,
     pub web: Vec<usize>,
     pub toplevels: Vec<Toplevel>,
+    /// The bar's workspace boxes, filled in by the session.
+    pub workspaces: WorkspaceState,
     pub wifi: WifiUi,
     pub bt: BtUi,
     pub settings: SettingsUi,
@@ -492,6 +514,7 @@ impl Default for State {
             taskbar: Vec::new(),
             web: Vec::new(),
             toplevels: Vec::new(),
+            workspaces: WorkspaceState::default(),
             wifi: WifiUi::default(),
             bt: BtUi::default(),
             settings: SettingsUi::default(),

@@ -150,6 +150,27 @@ on | enable)
     ;;
 _on)
     target_user=$(current_user)
+    # No password, no network listener. Cockpit authenticates with the
+    # account's own password through PAM; on the live medium that password is
+    # empty on purpose, and PAM's nullok would let an empty one through. The
+    # live account also has passwordless sudo, so enabling this there would
+    # hand an unauthenticated browser on the network an administrator shell.
+    # The account is also in /etc/cockpit/disallowed-users, which blocks it
+    # outright; this check exists so the user is told what to do instead of
+    # being left with a page that refuses to log in.
+    password_status=$(passwd -S "$target_user" 2>/dev/null | awk '{print $2}')
+    if [ "$password_status" != P ]; then
+        say "Not enabling remote administration."
+        say ""
+        say "$target_user has no password (status: ${password_status:-unknown}), and Cockpit"
+        say "logs in with the account's own password. An account without one must"
+        say "never be reachable from email, a browser or another computer."
+        say ""
+        say "Set a password first, then enable remote access:"
+        say "  sudo refurb-cockpit password"
+        say "  sudo refurb-cockpit on"
+        exit 1
+    fi
     install -d "$(dirname "$DROPIN")"
     cat >"$DROPIN" <<'CONF'
 # Written by refurb-cockpit on: Cockpit answers on every interface so that an

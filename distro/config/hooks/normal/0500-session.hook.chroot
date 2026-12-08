@@ -91,7 +91,7 @@ for program in /usr/lib/refurb/refurb-update \
                /usr/lib/refurb/refurb-diag /usr/lib/refurb/refurb-keys \
                /usr/lib/refurb/refurb-cockpit /usr/lib/refurb/session-inhibit \
                /usr/lib/refurb/memory-report /usr/lib/refurb/refurb-wallpaper \
-               /usr/bin/refurb-session; do
+               /usr/lib/refurb/calamares-verify /usr/bin/refurb-session; do
     [ -f "$program" ] && chmod 0755 "$program"
 done
 # One name for the hardware controls, callable from a terminal and from the

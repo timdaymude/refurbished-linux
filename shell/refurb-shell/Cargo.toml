@@ -23,6 +23,14 @@ wayland-client = { version = "0.31", optional = true }
 # pointer shape instead of drawing one.
 wayland-protocols = { version = "0.31", features = ["client", "staging", "unstable"], optional = true }
 wayland-protocols-wlr = { version = "0.3", features = ["client"], optional = true }
+# ext-workspace-v1 is newer than the wayland-protocols version above, so its
+# bindings come from the XML the compositor ships (protocols/). The scanner is
+# a proc macro: pure Rust, no wayland-scanner binary on the build host.
+wayland-scanner = { version = "0.31", optional = true }
+# What the generated ext-workspace bindings name directly: bitflags for the
+# state/capability enums, wayland-backend for the low-level object types.
+bitflags = { version = "2", optional = true }
+wayland-backend = { version = "0.3", optional = true }
 libloading = { version = "0.8", optional = true }
 
 # The launcher rescans when a desktop entry appears or disappears. inotify is
@@ -36,6 +44,9 @@ session = [
     "dep:wayland-protocols",
     "dep:wayland-protocols-wlr",
     "dep:libloading",
+    "dep:wayland-scanner",
+    "dep:bitflags",
+    "dep:wayland-backend",
 ]
 
 [[bin]]

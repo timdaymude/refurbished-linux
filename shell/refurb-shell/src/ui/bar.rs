@@ -10,6 +10,10 @@ use super::Action;
 pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
     render::fill(cx.pm, render::rect(0.0, h - 1.0, w, 1.0), theme::line());
 
+    // The workspace boxes own the far-left end of the bar, before anything the
+    // centred taskbar group draws. Their width is what the group may not use.
+    let reserved = workspace_boxes(cx, h);
+
     // ---- status cluster (laid out from the right) ------------------------
     let mut right = w - 6.0;
 
@@ -228,7 +232,14 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
         // the room on *both* sides of the centre; an icon that does not fit is
         // dropped from the end instead of pushing the group into left alignment,
         // which is the drift the owner reported. `layout` is pure, and testable.
-        let measured = layout(w, right, pinned.len(), groups.len(), cx.st.taskbar_align);
+        let measured = layout(
+            w,
+            right,
+            pinned.len(),
+            groups.len(),
+            cx.st.taskbar_align,
+            reserved,
+        );
         let shown = measured.shown;
         left = measured.left;
 
@@ -314,6 +325,58 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
     }
 }
 
+/// The four workspace boxes at the far-left end of the bar.
+///
+/// This is the MATE switcher the owner asked for, not Windows' numbered
+/// buttons: four small rectangles, no numbers, always visible, so an empty
+/// workspace is still something you can see and click. The active box is
+/// filled, a box that holds windows carries a lighter inner bar, and an empty
+/// one is an outline. Returns the width the centred taskbar group must leave
+/// free on the left.
+fn workspace_boxes(cx: &mut Ctx, h: f32) -> f32 {
+    let state = cx.st.workspaces;
+    let count = state.count.min(super::WORKSPACE_BOXES);
+    if count == 0 {
+        // No workspace protocol: no boxes, and the taskbar keeps its old inset.
+        return MARGIN;
+    }
+    let active = state.active.min(count - 1);
+    let y = ((h - WS_BOX_H) / 2.0).round();
+    let mut x = MARGIN;
+    for index in 0..count {
+        let r = render::rect(x, y, WS_BOX_W, WS_BOX_H);
+        let is_active = index == active;
+        let occupied = state.occupied.get(index).copied().unwrap_or(false);
+        let border = if is_active {
+            theme::accent_deep()
+        } else if cx.hot(r) {
+            theme::ink_soft()
+        } else {
+            theme::line()
+        };
+        if is_active {
+            render::round(cx.pm, r, 2.5, theme::accent());
+        } else if occupied {
+            render::round(cx.pm, r, 2.5, theme::well());
+        }
+        render::round_stroke(cx.pm, r, 2.5, border, 1.0);
+        if occupied {
+            // "There is something in here", said with one line inside the box
+            // rather than a number or a second colour to learn.
+            render::round(
+                cx.pm,
+                render::rect(r.x() + 4.0, r.y() + 4.0, r.width() - 8.0, 2.0),
+                1.0,
+                if is_active { theme::card() } else { theme::ink_soft() },
+            );
+        }
+        cx.hit(r, Action::Workspace(index));
+        x = r.right() + WS_BOX_GAP;
+    }
+    // The last box plus its gap, plus air before the taskbar group.
+    x + 6.0
+}
+
 /// The indicator under a running application: a small dot for a window that is
 /// running in the background, a wider bar for the window that has the focus.
 /// A Windows-style taskbar keeps both, and the difference is what makes the
@@ -364,6 +427,11 @@ pub const ICON_W: f32 = 34.0;
 pub const ICON_GAP: f32 = 4.0;
 pub const MARGIN: f32 = 4.0;
 
+/// One workspace box: a miniature desktop, not a button with a number.
+const WS_BOX_W: f32 = 22.0;
+const WS_BOX_H: f32 = 13.0;
+const WS_BOX_GAP: f32 = 4.0;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroupLayout {
     /// Where the launcher's hit region starts.
@@ -380,22 +448,35 @@ pub fn layout(
     pinned: usize,
     running: usize,
     align: prefs::Taskbar,
+    reserved_left: f32,
 ) -> GroupLayout {
     let slots = pinned + running;
     // The centred group may not reach the tray: it extends (total/2) either
     // way from the middle of the screen, so the room on the right side is what
-    // limits it. On the left this is symmetric by construction.
+    // limits it. On the left the workspace boxes are the limit.
     let centred_room = (2.0 * (tray_left - 6.0 - w / 2.0)).clamp(0.0, w - 2.0 * MARGIN);
-    let left_room = (tray_left - 6.0 - MARGIN).max(0.0);
+    let left_room = (tray_left - 6.0 - reserved_left).max(0.0);
     let room = match align {
         prefs::Taskbar::Center => icon_room(centred_room),
         prefs::Taskbar::Left => icon_room(left_room),
     };
-    let shown = slots.min(room);
+    let mut shown = slots.min(room);
+    // A centred group that would reach into the workspace boxes gives up icons
+    // instead of sliding right: staying centred is the one thing the owner
+    // asked the taskbar to keep doing.
+    if align == prefs::Taskbar::Center {
+        while shown > 0 {
+            let total = LAUNCHER_W + shown as f32 * (ICON_W + ICON_GAP);
+            if ((w - total) / 2.0).max(MARGIN) >= reserved_left {
+                break;
+            }
+            shown -= 1;
+        }
+    }
     let total = LAUNCHER_W + shown as f32 * (ICON_W + ICON_GAP);
     let left = match align {
         prefs::Taskbar::Center => ((w - total) / 2.0).max(MARGIN),
-        prefs::Taskbar::Left => MARGIN,
+        prefs::Taskbar::Left => MARGIN.max(reserved_left),
     };
     GroupLayout { left, total, shown }
 }
@@ -422,7 +503,7 @@ mod tests {
     #[test]
     fn the_group_stays_centred_as_applications_open() {
         for running in 0..=8 {
-            let l = layout(W, TRAY, 2, running, prefs::Taskbar::Center);
+            let l = layout(W, TRAY, 2, running, prefs::Taskbar::Center, 0.0);
             assert_eq!(l.shown, 2 + running);
             assert!(
                 (centre(&l) - W / 2.0).abs() < 0.01,
@@ -437,7 +518,7 @@ mod tests {
 
     #[test]
     fn too_many_applications_drop_icons_instead_of_moving_left() {
-        let l = layout(W, TRAY, 2, 40, prefs::Taskbar::Center);
+        let l = layout(W, TRAY, 2, 40, prefs::Taskbar::Center, 0.0);
         assert!(l.shown < 42);
         assert!(l.left > MARGIN, "the group slid to the left edge");
         assert!((centre(&l) - W / 2.0).abs() < 0.01);
@@ -446,15 +527,39 @@ mod tests {
 
     #[test]
     fn the_left_setting_starts_at_the_edge() {
-        let l = layout(W, TRAY, 2, 3, prefs::Taskbar::Left);
+        let l = layout(W, TRAY, 2, 3, prefs::Taskbar::Left, 0.0);
         assert_eq!(l.left, MARGIN);
         assert_eq!(l.shown, 5);
+    }
+
+    /// Width `workspace_boxes` reports for four boxes: the inset, four boxes,
+    /// three gaps, and the air before the taskbar group.
+    const BOXES: f32 = MARGIN + 4.0 * 22.0 + 3.0 * 4.0 + 6.0;
+
+    #[test]
+    fn the_workspace_boxes_never_cover_the_centred_group() {
+        for w in [1024.0, 1280.0, 1920.0] {
+            let tray = w - 207.0;
+            let l = layout(w, tray, 2, 40, prefs::Taskbar::Center, BOXES);
+            assert!(
+                (centre(&l) - w / 2.0).abs() < 0.01,
+                "w={w} group left the centre"
+            );
+            assert!(l.left >= BOXES, "w={w} left={} boxes={BOXES}", l.left);
+            assert!(l.left + l.total <= tray - 6.0, "w={w}");
+        }
+    }
+
+    #[test]
+    fn left_alignment_starts_after_the_workspace_boxes() {
+        let l = layout(W, TRAY, 2, 3, prefs::Taskbar::Left, BOXES);
+        assert_eq!(l.left, BOXES);
     }
 
     #[test]
     fn a_small_screen_still_centres_the_group() {
         for w in [1024.0, 1366.0, 1920.0] {
-            let l = layout(w, w - 207.0, 2, 4, prefs::Taskbar::Center);
+            let l = layout(w, w - 207.0, 2, 4, prefs::Taskbar::Center, 0.0);
             assert!((centre(&l) - w / 2.0).abs() < 0.01, "w={w}");
             assert!(l.left + l.total <= w - 207.0 - 6.0, "w={w}");
         }
@@ -462,7 +567,7 @@ mod tests {
 
     #[test]
     fn nothing_running_is_just_the_launcher_and_the_pins() {
-        let l = layout(W, TRAY, 2, 0, prefs::Taskbar::Center);
+        let l = layout(W, TRAY, 2, 0, prefs::Taskbar::Center, 0.0);
         assert_eq!(l.total, LAUNCHER_W + 2.0 * (ICON_W + ICON_GAP));
         assert_eq!(l.shown, 2);
     }

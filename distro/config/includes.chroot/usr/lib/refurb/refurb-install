@@ -208,12 +208,33 @@ mounted=$(lsblk -nlo MOUNTPOINT "$TARGET" 2>/dev/null | grep -v '^$' || true)
 $mounted
 Close them first; nothing was changed."
 
-# Capacity sanity: the squashfs alone needs about 1.2 GB, and a usable system
-# needs room for updates and files.
+# Capacity: measured, not guessed. The installed root is the squashfs with its
+# files unpacked, plus the filesystem's own metadata, the EFI system partition
+# in UEFI mode, and free space the user can actually use. The build writes the
+# real uncompressed byte count next to the image as /live/unpacked-size. This
+# check runs before anything is written: erasing a 4 GB stick and only then
+# discovering the system does not fit is the failure it exists to prevent.
 sectors=$(cat "/sys/block/$name/size" 2>/dev/null || echo 0)
 bytes=$((sectors * 512))
-[ "$bytes" -ge $((4 * 1024 * 1024 * 1024)) ] ||
-    die "$TARGET is smaller than 4 GB; Reawakening OS needs more space than that"
+unpacked=$(cat "$LIVE_DIR/unpacked-size" 2>/dev/null || echo 0)
+case $unpacked in '' | *[!0-9]*) unpacked=0 ;; esac
+if [ "$unpacked" -gt 0 ]; then
+    need=$((unpacked + unpacked / 10))
+else
+    # An image from before that file existed: use the compressed size with the
+    # expansion this filesystem actually shows (about 1:3) and be generous.
+    compressed=$(stat -c %s "$SQUASH" 2>/dev/null || echo 0)
+    need=$((compressed * 3 + compressed / 2))
+fi
+[ "$MODE" = uefi ] && need=$((need + 512 * 1024 * 1024))
+need=$((need + 2 * 1024 * 1024 * 1024))
+[ "$need" -lt $((8 * 1024 * 1024 * 1024)) ] && need=$((8 * 1024 * 1024 * 1024))
+if [ "$bytes" -lt "$need" ]; then
+    die "$TARGET ($(disk_size "$name")) is too small to hold Reawakening OS.
+The installed system needs about $((need / (1024 * 1024 * 1024))) GB: the unpacked system,
+its boot partition and free space to use. This installer accepts nothing
+smaller than 8 GB. Use a larger disk or USB drive; nothing was changed."
+fi
 
 REMOVABLE=$(disk_removable "$name")
 MODE_LABEL="UEFI"
@@ -466,7 +487,14 @@ done
 if [ "$USERNAME" = "$LIVE_USER" ]; then
     chroot "$MNT" usermod -c "$FULLNAME" "$USERNAME" >/dev/null 2>&1 || true
 else
-    chroot "$MNT" userdel -r "$LIVE_USER" >/dev/null 2>&1 || true
+    # The live account must not survive. If it cannot be removed, the
+    # installation fails here instead of continuing with a passwordless
+    # administrator (and its passwordless sudo) left on the installed system.
+    chroot "$MNT" userdel -r "$LIVE_USER" >/dev/null 2>&1 ||
+        die "could not remove the live account $LIVE_USER; the installation stopped here"
+    if chroot "$MNT" getent passwd "$LIVE_USER" >/dev/null 2>&1; then
+        die "the live account $LIVE_USER still exists in the installed system"
+    fi
     chroot "$MNT" useradd -m -u 1000 -s /bin/bash -c "$FULLNAME" "$USERNAME" ||
         die "could not create the account $USERNAME"
 fi
@@ -484,6 +512,13 @@ unset PASSWORD ROOT_PASSWORD
 
 # The live medium's passwordless sudo must not survive on the installed system.
 rm -f "$MNT/etc/sudoers.d/50-refurb-live" "$MNT/etc/sudoers.d/refurb-live"
+# The live account is not a possible Cockpit login (an account with no password
+# must never be reachable over the network). The installed account has a real
+# password and must be able to log in, so only root stays disallowed, which is
+# how Cockpit ships.
+if [ -f "$MNT/etc/cockpit/disallowed-users" ]; then
+    printf 'root\n' >"$MNT/etc/cockpit/disallowed-users"
+fi
 # The installer belongs to the live medium only.
 rm -f "$MNT/usr/lib/refurb/refurb-install" "$MNT/usr/bin/refurb-install" \
       "$MNT/usr/share/applications/refurb-install.desktop"
@@ -539,39 +574,23 @@ chroot "$MNT" /bin/sh -c 'export PATH=/usr/sbin:/usr/bin:/sbin:/bin; update-init
 # ---------------------------------------------------------------- bootloader --
 step "Installing the bootloader"
 
-# Hybrid graphics is the one case where the installed menu has to differ from
-# the live menu. This image builds its initramfs with MODULES=most, so nouveau
-# is loaded by udev in early userspace on any machine with an NVIDIA GPU. On a
-# laptop where the NVIDIA GPU is a 3D controller with no display outputs (HP
-# Pavilion 15-cc, GM108M/940MX) the driver's FIFO/DMA setup fails and takes the
-# boot down with it: black screen, no console on another VT. The live menu now
-# offers that boot as a separate entry; here the same choice is made once, from
-# the hardware, so the installed system does not have to be selected every time.
+# Safe graphics is a choice, not a hardware classification. The live menu
+# offers "safe graphics" and "recovery text console" as separate entries, and
+# both boot with module_blacklist=nouveau on the kernel command line. When the
+# installation is started from one of them, the installed system gets the same
+# parameters, so the machine keeps booting the way the person just watched it
+# boot. A normal boot carries no such parameter and the installed system is
+# left alone: a hybrid laptop that works with nouveau keeps it, a desktop whose
+# only display controller is NVIDIA is never disabled behind its back, and
+# Craig and Larry are untouched by a rule that no longer looks at hardware.
 #
-# Only a *hybrid* machine is affected. On a desktop whose only display
-# controller is NVIDIA, nouveau is what draws the screen, and blacklisting it
-# would leave the installed system with no display at all - so that case keeps
-# the driver. A machine with no NVIDIA GPU at all is untouched, which is why
-# Craig and Larry boot exactly as they did before.
+# nomodeset is deliberately not carried over. It holds efifb on the screen for
+# reading a console, but a desktop needs KMS, and the safe-graphics entry does
+# not set it in the first place.
 GPU_CMDLINE=
-nvidia_display=0
-other_display=0
-for dev in /sys/bus/pci/devices/*; do
-    devclass=$(cat "$dev/class" 2>/dev/null) || continue
-    case "$devclass" in
-        0x0300*|0x0302*|0x0380*) ;;
-        *) continue ;;
-    esac
-    devvendor=$(cat "$dev/vendor" 2>/dev/null) || continue
-    if [ "$devvendor" = 0x10de ]; then
-        nvidia_display=1
-    else
-        other_display=1
-    fi
-done
-if [ "$nvidia_display" = 1 ] && [ "$other_display" = 1 ]; then
+if grep -q 'module_blacklist=nouveau' /proc/cmdline 2>/dev/null; then
     GPU_CMDLINE=" module_blacklist=nouveau modprobe.blacklist=nouveau"
-    log "hybrid NVIDIA graphics: nouveau will not load in the installed system"
+    log "safe graphics was chosen on the live medium: nouveau stays disabled in the installed system"
 fi
 
 cat >"$MNT/etc/default/grub" <<EOF

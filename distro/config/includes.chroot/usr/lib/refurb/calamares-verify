@@ -1,0 +1,60 @@
+#!/bin/sh
+# Runs chrooted in the new system, after Calamares' removeuser job and before
+# the target is unmounted. It exists because "the install finished" and "the
+# install is usable" are different claims: r18.7's audit found a run that
+# reported success while the live account and its passwordless sudo were still
+# on the disk. A non-zero exit here fails the Calamares job, so the finished
+# page is never shown for an installation that has no account to log in with.
+set -u
+
+LIVE_USER=refurb
+problems=0
+
+problem() {
+    printf 'calamares-verify: %s\n' "$*" >&2
+    problems=$((problems + 1))
+}
+
+# The live medium's account and its privileges belong to the live medium.
+if getent passwd "$LIVE_USER" >/dev/null 2>&1; then
+    problem "the live account $LIVE_USER still exists on the installed system"
+fi
+for leftover in /etc/sudoers.d/50-refurb-live /etc/sudoers.d/refurb-live \
+                /usr/lib/refurb/refurb-install /usr/bin/refurb-install; do
+    [ -e "$leftover" ] && problem "$leftover is a live-only file and must not be installed"
+done
+
+# There has to be an ordinary account, it has to be an administrator, and it
+# has to have a password: an installed system with none of those cannot be
+# logged into or administered.
+NEW_USER=$(awk -F: -v live="$LIVE_USER" \
+    '$3 >= 1000 && $3 < 60000 && $1 != live {print $1; exit}' /etc/passwd)
+if [ -z "$NEW_USER" ]; then
+    problem "no ordinary user account exists"
+else
+    if ! id -nG "$NEW_USER" 2>/dev/null | tr ' ' '\n' | grep -qx sudo; then
+        problem "$NEW_USER is not in the sudo group"
+    fi
+    password_status=$(passwd -S "$NEW_USER" 2>/dev/null | awk '{print $2}')
+    if [ "$password_status" != P ]; then
+        problem "$NEW_USER has no usable password (status: ${password_status:-unknown})"
+    fi
+fi
+
+# The two files an installed system cannot boot or mount without.
+if ! grep -q ' / ' /etc/fstab 2>/dev/null; then
+    problem "/etc/fstab has no root filesystem entry"
+fi
+if ! ls /boot/initrd.img-* >/dev/null 2>&1; then
+    problem "no initramfs was installed in /boot"
+fi
+
+if [ "$problems" -gt 0 ]; then
+    printf 'calamares-verify: %d problem(s); this installation is not usable as it stands.\n' \
+        "$problems" >&2
+    exit 1
+fi
+
+printf 'calamares-verify: installed system has account %s, a clean sudoers set, an initramfs and a root entry\n' \
+    "$NEW_USER"
+exit 0

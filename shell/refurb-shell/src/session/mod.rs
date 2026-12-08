@@ -41,6 +41,8 @@ use crate::wallpaper;
 use crate::ui::{self, Action, App, Focus, Section, SliderKind, Surface, Tool, WindowKind};
 use crate::theme;
 
+pub mod ext_workspace;
+
 const BAR_HEIGHT: u32 = theme::BAR_H as u32;
 
 // ---------------------------------------------------------------------------
@@ -155,6 +157,9 @@ struct TlEntry {
     app_id: String,
     active: bool,
     closed: bool,
+    /// The workspace this window belongs to, as far as the bar's boxes are
+    /// concerned. See `refresh_workspaces` for how it is kept up to date.
+    desk: usize,
 }
 
 enum Msg {
@@ -276,6 +281,11 @@ pub struct Session {
     /// Put the bar along the bottom edge instead of the top (REFURB_BAR_POSITION=bottom).
     bar_bottom: bool,
     toplevels: Vec<TlEntry>,
+    /// The compositor's workspaces, and what the bar's boxes show of them.
+    workspaces: ext_workspace::Workspaces,
+    /// `workspaces.revision` the bar was last given, so a burst of protocol
+    /// events costs one repaint instead of one per event.
+    workspaces_seen: u64,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     pointer_focus: Option<Surface>,
@@ -348,6 +358,10 @@ pub fn run() -> Result<(), String> {
     let ftl = globals
         .bind::<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1, _, _>(&qh, 1..=3, ())
         .ok();
+    // Optional: labwc implements ext-workspace-v1. A compositor without it
+    // leaves `count` at zero and the bar draws no workspace boxes, which is
+    // the only honest thing to do when the compositor has no workspaces.
+    let workspaces = ext_workspace::Workspaces::bind(&globals, &qh);
 
     // Bind every screen. A layer shell surface is placed on one output (or on
     // whichever the compositor prefers when none is given), so the shell needs
@@ -441,6 +455,8 @@ pub fn run() -> Result<(), String> {
         displays_restored: Vec::new(),
         bar_bottom,
         toplevels: Vec::new(),
+        workspaces,
+        workspaces_seen: 0,
         tx,
         rx,
         pointer_focus: None,
@@ -1375,6 +1391,11 @@ impl Session {
                 self.launching = true;
                 self.app.st.launcher_open = false;
                 self.app.st.focus = Focus::None;
+            }
+            Action::Workspace(index) => {
+                // The highlight moves when the compositor answers with the new
+                // state, not when the click happens.
+                self.workspaces.activate(index);
             }
             Action::ActivateToplevel(i) => {
                 if let (Some(entry), Some(seat)) = (self.toplevels.get(i), self.seat.as_ref()) {
@@ -3097,6 +3118,7 @@ impl Session {
 
     fn sync_toplevels(&mut self) {
         self.toplevels.retain(|entry| !entry.closed);
+        self.refresh_workspaces();
         self.app.st.toplevels = self
             .toplevels
             .iter()
@@ -3113,6 +3135,38 @@ impl Session {
             })
             .collect();
         self.redraw_bars();
+    }
+
+    /// Put the compositor's workspace state where the bar draws it.
+    ///
+    /// ext-workspace says which workspace is active but not which ones hold
+    /// windows, so occupancy comes from the windows the shell already tracks: a
+    /// window is filed under the workspace that was showing when it appeared or
+    /// when it was last focused. Opening and closing are therefore exact.
+    /// Moving a window with SendToDesktop is re-filed the next time it gets
+    /// focus on its new workspace; until then its old box can still look
+    /// occupied. That is the one thing this cannot see, and it is said in the
+    /// manual rather than hidden behind a number that would be wrong.
+    fn refresh_workspaces(&mut self) -> bool {
+        self.workspaces_seen = self.workspaces.revision;
+        let count = self.workspaces.count();
+        let active = self.workspaces.active();
+        let mut occupied = [false; ui::WORKSPACE_BOXES];
+        for entry in &self.toplevels {
+            if !entry.closed && entry.desk < occupied.len() {
+                occupied[entry.desk] = true;
+            }
+        }
+        let next = ui::WorkspaceState {
+            count,
+            active,
+            occupied,
+        };
+        if self.app.st.workspaces == next {
+            return false;
+        }
+        self.app.st.workspaces = next;
+        true
     }
 
     // -- event loop ------------------------------------------------------
@@ -3175,6 +3229,11 @@ impl Session {
         self.poll_ipc();
         while let Ok(msg) = self.rx.try_recv() {
             self.on_msg(msg);
+        }
+        // The workspace boxes repaint when the compositor's state really
+        // changed. Two integers are compared when nothing happened.
+        if self.workspaces.revision != self.workspaces_seen && self.refresh_workspaces() {
+            self.redraw_bars();
         }
         // A grab that outlives its reason is a dead keyboard: if nothing is
         // being renamed, the desktop must not be holding keyboard interactivity
@@ -3973,12 +4032,16 @@ impl Dispatch<zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1, ()
         _: &QueueHandle<Self>,
     ) {
         if let zwlr_foreign_toplevel_manager_v1::Event::Toplevel { toplevel } = event {
+            // A window is opened on the workspace that is showing; that is the
+            // only honest guess (and the right one) for which box it fills.
+            let desk = session.workspaces.active();
             session.toplevels.push(TlEntry {
                 handle: toplevel,
                 title: String::new(),
                 app_id: String::new(),
                 active: false,
                 closed: false,
+                desk,
             });
         }
     }
@@ -4000,6 +4063,7 @@ impl Dispatch<zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1, ()> 
         let id = proxy.id().protocol_id();
         let mut sync = false;
         let mut closed = false;
+        let desk_now = session.workspaces.active();
         {
             let Some(entry) = session
                 .toplevels
@@ -4012,7 +4076,14 @@ impl Dispatch<zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1, ()> 
                 zwlr_foreign_toplevel_handle_v1::Event::Title { title } => entry.title = title,
                 zwlr_foreign_toplevel_handle_v1::Event::AppId { app_id } => entry.app_id = app_id,
                 zwlr_foreign_toplevel_handle_v1::Event::State { state } => {
-                    entry.active = state.contains(&2u8);
+                    let active = state.contains(&2u8);
+                    // Focus only ever lands on a window of the workspace that
+                    // is showing, so this is also the moment a window moved
+                    // with SendToDesktop finds its new box.
+                    if active && !entry.active {
+                        entry.desk = desk_now;
+                    }
+                    entry.active = active;
                 }
                 zwlr_foreign_toplevel_handle_v1::Event::Closed => {
                     entry.closed = true;

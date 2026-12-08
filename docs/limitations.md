@@ -711,3 +711,12 @@ OS. It is ordered by how much it could hurt.
 - **Larry's installed r18.7 system was not touched, and no release was
   replaced.** r18.7 and r18.8 remain published exactly as they were.
 
+- **The working and failing boots were not the same environment.** r18.7 is confirmed on
+  Larry's internal drive; r19 failed from USB. The live command line and kernel are
+  identical between the two releases, so that pairing does not by itself prove either a
+  code regression or a medium problem; `docs/round-19-1.md` lists what is still open and
+  the one observation that would settle it.
+- **The r18.7-desktop experiment (`r19.1b`) is a local build, not a release.** It boots in
+  QEMU with the r18.7 bar (no workspace boxes), which proves the file swap works and
+  nothing about Larry. Its sha256 is recorded in `docs/round-19-1.md` and it was not
+  published.

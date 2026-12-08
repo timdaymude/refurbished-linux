@@ -170,3 +170,105 @@ the true one. QEMU has no Intel graphics and no real USB stick, so it cannot
 reproduce the failure — which is exactly why the failure was not caught before
 r19 was published, and why this round ships a way to see the stage rather than a
 change to a boot path that is provably unchanged.
+
+## Follow-up (same round): live USB versus the installed system
+
+A later brief added the fact that changes the comparison: the r18.7 that works on Larry
+is the **installed** system on its internal drive, and the r19 that fails is the **live
+USB**. Those are not a controlled pair. This is what actually differs, read out of the
+images rather than assumed.
+
+| | installed r18.7 | live r19 |
+| --- | --- | --- |
+| kernel | `6.12.118+deb13-amd64` | the same bytes |
+| command line | `quiet splash` (+ the safe-graphics parameters if that entry was chosen) | `boot=live components console=tty0 console=ttyS0,115200 live-config.nottyautologin quiet splash` |
+| root filesystem | ext4 on the internal NVMe | overlayfs over the squashfs on the stick |
+| services | base system | base system + live-boot and live-config |
+| desktop | r18.7 shell and `rc.xml` | r19 shell and `rc.xml` |
+| firmware | read from disk | read from the squashfs, after the stick has been read |
+
+Two of those differences cannot explain the failure on their own:
+
+- **The live command line is not new.** The BIOS and UEFI entries are byte-identical
+  between r18.7 and r19, so `console=ttyS0`, `boot=live` and the overlay were all present
+  the last time a live session is known to have worked on Larry - the r18.7 medium that
+  installed the machine.
+- **The kernel is the same binary**, so the ACPI messages are the same ones.
+
+What remains is content that runs after the kernel: the desktop files (the only such
+difference between the two images) and the installer (not used at boot). The desktop
+delta was therefore examined line by line.
+
+### The desktop delta
+
+- `Workspaces::bind` (`shell/refurb-shell/src/session/ext_workspace.rs`) binds the global
+  when the compositor advertises it and stores `None` when it does not. It does not
+  round-trip, does not read and does not wait; all state arrives through `Dispatch`
+  handlers called from the event loop that already existed.
+- `Session::run` (`shell/refurb-shell/src/session/mod.rs:337`) is unchanged up to and
+  including the new `Workspaces::bind` call: connect, `registry_queue_init`, then the same
+  global binds r18.7 had.
+- The shell rasterises with `tiny-skia`/`fontdue` into `wl_shm` buffers. A search for
+  `egl`, `dmabuf`, `gbm` or `drm` in its sources finds nothing: it never touches the GPU,
+  so it cannot make i915 fail or hang.
+- The shell is started by labwc's autostart, i.e. **after** the compositor owns the
+  display. A shell that crashed or restarted would leave a bar-less desktop; it cannot
+  leave console text on screen, because the compositor has already painted over it.
+- `rc.xml` is parsed by the same labwc 0.8.3 binary in both images and in both QEMU boots.
+
+A screen frozen on console text therefore means **labwc never started** - or the kernel
+never got that far - not that the workspace code failed. That stage is what the next
+observation has to establish.
+
+### Experiments A and B (QEMU only)
+
+- **A: r18.7 plus the r19 desktop changes.** In the desktop area those two files are the
+  whole delta, so A *is* r19, which has already been booted to the desktop in QEMU. A
+  separate build would carry the same bytes.
+- **B: r19 plus r18.7's shell and `rc.xml`.** Built locally as
+  `reawakening-os-0.3.0-r19.1b-amd64.iso`, 1,399,652,352 bytes, sha256
+  `1f6cbdcaf6f8146259ed9abb2c06ecb577a8175bbcb5e2fb070c1991aa008be8`. Booted under OVMF:
+  the desktop appears and the bar has no workspace boxes, which is how the swap was
+  confirmed to have taken effect. It is not published and not a release; it exists only as
+  a hardware control if the trace shows the stop at the session.
+- **Both boot in QEMU.** That is the limitation, stated plainly: QEMU has no i915 and no
+  real USB controller, so it cannot reproduce the failure or tell A from B.
+
+### What is missing, and the cheapest way to get it
+
+The single missing fact is *where Larry stops*. It can be obtained without preparing any
+new medium, from the r19 stick that is already written:
+
+1. Boot it and let it stop.
+2. Press **Ctrl+Alt+F2**. The image runs a getty on tty1-tty6 (`getty@tty1..6.service`),
+   so a login prompt proves the kernel and systemd are alive and the stop is at the
+   desktop. No change at all means the kernel is wedged and the desktop is not involved.
+3. If a prompt appears, log in as `refurb` (the live account has no password and `sudo`
+   asks for none) and run `journalctl -b -p 3 | tail -60` and
+   `ls -l ~/.local/state/refurb/`. The shell's panic hook
+   (`shell/refurb-shell/src/session/mod.rs:3388`) writes its backtrace there through the
+   supervisor's log.
+4. If there is no prompt, the published r19.1 trace boot shows the same information on
+   screen: live-boot's own steps print as `+ …` shell lines, then `squashfs: version 4.0`
+   and the DRM line (`bochs-drm` in QEMU, `i915` on Larry) mark the handover to the
+   compositor.
+
+A photo of that screen, or the journal text, is what turns the list below into one cause.
+
+### Bounded list of unresolved possibilities
+
+1. **Medium or controller.** A stick or port that drops off the bus while the 1.3 GB
+   squashfs is being read; the ACPI objects in the report are that controller's root hub.
+   Test: the same image written again, or the r18.7 ISO written today on the same port. No
+   code change either way.
+2. **`console=ttyS0,115200` on the live entries.** Identical to r18.7, but the only
+   parameter on a live entry that the installed system does not have, and a
+   firmware-described UART that never drains can stall console writes - which would look
+   exactly like a boot that stops while printing. Test: the r19.1 trace entry omits it. If
+   that boots, the correction is to drop `ttyS0` from the default entries and keep it on a
+   serial entry for support.
+3. **Display or seat stage.** labwc cannot acquire the DRM device or the seat on this
+   machine. The journal in step 3 names it exactly; no code change is justified before
+   that text exists.
+
+No correction is applied here, because none of the three is demonstrated yet.

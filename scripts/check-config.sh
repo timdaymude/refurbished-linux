@@ -842,6 +842,41 @@ else
     err "masking hook does not cover the update daemons"
 fi
 
+echo "== r18.8: a hybrid NVIDIA laptop has a boot path that skips nouveau"
+# The HP Pavilion 15-cc keeps its 940MX as a 3D controller, and MODULES=most
+# puts nouveau in the initramfs, so udev loads it before the live filesystem
+# exists. Both menus therefore have to offer a boot without it - a fix that
+# only changes the default would leave nobody able to compare the two.
+if grep -q 'LABEL live-safe' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'LABEL live-recovery' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'menuentry "Start Reawakening OS (safe graphics)"' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'menuentry "Start Reawakening OS (recovery text console)"' "$ROOT/scripts/mkiso.sh"; then
+    ok "BIOS and UEFI menus both offer safe graphics and a text console"
+else
+    err "the menus still boot nouveau with no way to skip it"
+fi
+# nouveau.modeset=0 leaves the risky initialisation in place; the module has to
+# be blocked where it is loaded, in the kernel and in libkmod/udev.
+if grep -q 'module_blacklist=nouveau modprobe.blacklist=nouveau' "$ROOT/scripts/mkiso.sh"; then
+    ok "nouveau is blocked for the kernel and for udev, not only for modeset"
+else
+    err "only nouveau.modeset is handled, so the driver still initialises"
+fi
+if grep -q 'module_blacklist=nouveau modprobe.blacklist=nouveau nomodeset' "$ROOT/scripts/mkiso.sh"; then
+    ok "the recovery entry keeps efifb, so a KMS failure still shows a console"
+else
+    err "the recovery entry can go black the same way the normal one does"
+fi
+# The installed system needs the same choice, but only on a hybrid machine: a
+# desktop whose only display controller is NVIDIA needs nouveau to draw at all.
+if grep -q 'nvidia_display=1' "$INC/usr/lib/refurb/refurb-install" && \
+   grep -q 'other_display=1' "$INC/usr/lib/refurb/refurb-install" && \
+   grep -q 'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash\$GPU_CMDLINE"' "$INC/usr/lib/refurb/refurb-install"; then
+    ok "the installer adds the block on hybrid graphics only"
+else
+    err "an installed hybrid machine would boot with nouveau again"
+fi
+
 echo ""
 if [ "$fail" -eq 0 ]; then
     echo "check-config: all checks passed"

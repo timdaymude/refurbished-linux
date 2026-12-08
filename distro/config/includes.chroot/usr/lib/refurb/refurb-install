@@ -538,11 +538,47 @@ chroot "$MNT" /bin/sh -c 'export PATH=/usr/sbin:/usr/bin:/sbin:/bin; update-init
 
 # ---------------------------------------------------------------- bootloader --
 step "Installing the bootloader"
-cat >"$MNT/etc/default/grub" <<'EOF'
+
+# Hybrid graphics is the one case where the installed menu has to differ from
+# the live menu. This image builds its initramfs with MODULES=most, so nouveau
+# is loaded by udev in early userspace on any machine with an NVIDIA GPU. On a
+# laptop where the NVIDIA GPU is a 3D controller with no display outputs (HP
+# Pavilion 15-cc, GM108M/940MX) the driver's FIFO/DMA setup fails and takes the
+# boot down with it: black screen, no console on another VT. The live menu now
+# offers that boot as a separate entry; here the same choice is made once, from
+# the hardware, so the installed system does not have to be selected every time.
+#
+# Only a *hybrid* machine is affected. On a desktop whose only display
+# controller is NVIDIA, nouveau is what draws the screen, and blacklisting it
+# would leave the installed system with no display at all - so that case keeps
+# the driver. A machine with no NVIDIA GPU at all is untouched, which is why
+# Craig and Larry boot exactly as they did before.
+GPU_CMDLINE=
+nvidia_display=0
+other_display=0
+for dev in /sys/bus/pci/devices/*; do
+    devclass=$(cat "$dev/class" 2>/dev/null) || continue
+    case "$devclass" in
+        0x0300*|0x0302*|0x0380*) ;;
+        *) continue ;;
+    esac
+    devvendor=$(cat "$dev/vendor" 2>/dev/null) || continue
+    if [ "$devvendor" = 0x10de ]; then
+        nvidia_display=1
+    else
+        other_display=1
+    fi
+done
+if [ "$nvidia_display" = 1 ] && [ "$other_display" = 1 ]; then
+    GPU_CMDLINE=" module_blacklist=nouveau modprobe.blacklist=nouveau"
+    log "hybrid NVIDIA graphics: nouveau will not load in the installed system"
+fi
+
+cat >"$MNT/etc/default/grub" <<EOF
 GRUB_DEFAULT=0
 GRUB_TIMEOUT=3
 GRUB_DISTRIBUTOR="Reawakening OS"
-GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"
+GRUB_CMDLINE_LINUX_DEFAULT="quiet splash$GPU_CMDLINE"
 GRUB_CMDLINE_LINUX=""
 GRUB_DISABLE_OS_PROBER=false
 EOF

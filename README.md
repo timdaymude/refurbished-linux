@@ -42,6 +42,25 @@ icons, its own font, its own interaction model — running on top of the tiny
 
 **Verified**
 
+- `reawakening-os-0.3.0-r18.8-amd64.iso` builds end to end and is
+  **1,388,429,312 bytes** with SHA256
+  (`9ded7a43a8f5d042db4bc784d22b7b43467eb97a620d50afe9f84eb887bb23a8`). r18.8 is
+  the first round that looks at what happens **after** the menu on the HP
+  Pavilion 15-cc593ca, because r18.7 now reads the kernel there and the machine
+  still goes black. This image builds its initramfs with `MODULES=most`, so udev
+  loads `nouveau` for the 940MX in early userspace — before the live filesystem
+  is mounted and below the console, which is why no VT switch helps and why
+  disabling Nouveau as it was tried (`nouveau.modeset=0`, which skips the mode
+  but keeps the initialisation that fails) changed nothing. Both menus now offer
+  **safe graphics** (`module_blacklist=nouveau modprobe.blacklist=nouveau`) and
+  a **recovery text console** (the same, plus `nomodeset`); the default entry is
+  unchanged, and the installer writes the same two parameters only on a hybrid
+  machine, so Craig and Larry are untouched. Verified in QEMU: UEFI safe
+  graphics reaches the desktop, the recovery entry shows a console whose
+  `/proc/cmdline` carries the parameters, BIOS boots to the desktop, and a
+  control boot proves `module_blacklist=` stops the initramfs from loading a
+  module at all (e1000 loaded at 6.5 s without it, absent with it). Not
+  verified: the laptop itself. See `docs/round-18-8.md`.
 - `reawakening-os-0.3.0-r18.7-amd64.iso` builds end to end and is
   **1,388,429,312 bytes** with SHA256
   (`c1ff0f3198ac4110d2fe709b2059dfae9171d477e7563200c90cfcb15675b646`). r18.7

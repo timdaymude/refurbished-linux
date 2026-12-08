@@ -35,6 +35,7 @@ full per-release report.
 
 | 0.3.0-r18.6 the kernel is read from the ISO file on the stick instead of a chain loader's virtual CD, so `invalid magic number` cannot come from that device; `findiso=` lets live-boot mount the ISO itself, Ventoy's GRUB2 mode keeps Ventoy's own device, and a "Boot diagnostics" menu entry reports what GRUB sees **(prerelease)** | 1,388,429,312 | `73611906d1dd138b8d53ddb46f605d12daf89a3374dca87a498046847409a450` | `v0.3.0-r18.6` — `reawakening-os-0.3.0-r18.6-amd64.iso` | none (release is the copy) |
 
+| 0.3.0-r18.8 hybrid NVIDIA laptops: safe graphics (nouveau kept out of the kernel's loader and libkmod) and a recovery text console in both menus, and the installed system gets the same parameters on a hybrid machine only **(prerelease, awaiting physical verification)** | 1,388,429,312 | `9ded7a43a8f5d042db4bc784d22b7b43467eb97a620d50afe9f84eb887bb23a8` | not published | `reawakening-os-0.3.0-r18.8-amd64.iso` (build tree) |
 | 0.3.0-r18.7 the boot menu no longer wraps a device name twice (that was `error: no server is specified.`), the fallback is a genuinely different device, the kernel and initrd are written to the front of the ISO, and the diagnostics read the kernel and initrd instead of only listing them **(prerelease, awaiting physical verification)** | 1,388,429,312 | `c1ff0f3198ac4110d2fe709b2059dfae9171d477e7563200c90cfcb15675b646` | `v0.3.0-r18.7` — `reawakening-os-0.3.0-r18.7-amd64.iso` | none (release is the copy) |
 
 ## Naming

@@ -369,6 +369,16 @@ LABEL live
   KERNEL /live/vmlinuz
   APPEND initrd=/live/initrd.img boot=live components console=tty0 console=ttyS0,115200 live-config.nottyautologin quiet splash
 
+LABEL live-safe
+  MENU LABEL Start Reawakening OS (safe graphics)
+  KERNEL /live/vmlinuz
+  APPEND initrd=/live/initrd.img boot=live components console=tty0 console=ttyS0,115200 live-config.nottyautologin quiet splash module_blacklist=nouveau modprobe.blacklist=nouveau
+
+LABEL live-recovery
+  MENU LABEL Start Reawakening OS (recovery text console)
+  KERNEL /live/vmlinuz
+  APPEND initrd=/live/initrd.img boot=live components console=tty0 console=ttyS0,115200 live-config.nottyautologin module_blacklist=nouveau modprobe.blacklist=nouveau nomodeset
+
 LABEL live-nosplash
   MENU LABEL Start Reawakening OS (verbose boot)
   KERNEL /live/vmlinuz
@@ -766,6 +776,25 @@ function start_live {
 
 menuentry "Start Reawakening OS" {
     start_live "quiet splash"
+}
+# Hybrid graphics. This image sets MODULES=most, so nouveau is inside the
+# initramfs and udev binds it to an NVIDIA GPU before the live filesystem is
+# even mounted. On a laptop where that GPU is a 3D controller with no display
+# outputs (HP Pavilion 15-cc, GM108M/940MX), the driver still runs its FIFO and
+# DMA setup, fails it, and the machine stops there: a black screen, and no
+# console on another VT because the failure is below the console. The two
+# entries below keep nouveau out of both the kernel's module loader and
+# libkmod's alias lookup, which is what udev uses in early userspace.
+# `nouveau.modeset=0` is NOT enough: it skips the display mode while the same
+# initialisation runs. The recovery entry adds nomodeset, so efifb keeps the
+# firmware's display and the console stays visible even if a KMS driver is the
+# problem; the desktop cannot start without KMS, so that entry is for reading
+# dmesg, not for working.
+menuentry "Start Reawakening OS (safe graphics)" {
+    start_live "quiet splash module_blacklist=nouveau modprobe.blacklist=nouveau"
+}
+menuentry "Start Reawakening OS (recovery text console)" {
+    start_live "module_blacklist=nouveau modprobe.blacklist=nouveau nomodeset"
 }
 menuentry "Start Reawakening OS (verbose boot)" {
     start_live ""

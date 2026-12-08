@@ -3,6 +3,30 @@
 This is the list you should read before believing a claim about Reawakening
 OS. It is ordered by how much it could hurt.
 
+## Round 18.8: the black screen after the menu is not yet proven fixed
+
+- **Nothing here was reproduced on the laptop.** The build environment has no
+  NVIDIA GPU, so the failing initialisation cannot be run here at all. What is
+  proven is a property of the image: its initramfs is built with `MODULES=most`
+  and ships `nouveau`, so udev loads the driver for an NVIDIA GPU in early
+  userspace on every boot of the live medium, with no blacklist anywhere and no
+  menu entry that skips it. That is consistent with the reported evidence
+  (nouveau FIFO/DMA/memory errors, a stop that no VT switch recovers) but it
+  does not exclude the two other candidates: the compositor choosing a DRM
+  device with no connected output, and the working display being wired to the
+  discrete GPU. The new menu entries are also the test that separates them.
+- **The new entries were verified in QEMU only.** Safe graphics reaches the
+  desktop, the recovery entry keeps a visible console with `nomodeset`, and a
+  control boot shows `module_blacklist=` preventing an initramfs module load.
+  None of that exercises the 940MX.
+- **`nouveau.modeset=0` does not disable the driver.** It skips the display
+  mode and leaves the GPU initialisation that was failing. The new entries block
+  the module instead, in both the kernel's loader and libkmod.
+- **The installed system on a hybrid machine is a one-line change that has not
+  run on hardware.** `refurb-install` adds the parameters when it sees an NVIDIA
+  display device *and* another display controller; the hybrid path itself has
+  not been executed.
+
 ## Round 18.7: what the fix can and cannot promise
 
 - **The laptop still has to confirm it.** Every boot in this round was QEMU.

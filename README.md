@@ -55,8 +55,10 @@ icons, its own font, its own interaction model — running on top of the tiny
   by one parameter on the same kernel, initrd and squashfs (md5
   `50ac7340…`, taken from the r19.1 ISO). Reading the published menus showed
   that r19.1's UEFI trace entry *still* carried `console=ttyS0` — only the BIOS
-  trace entry omitted it — so the trace success does not yet prove the serial
-  console is the cause. See `docs/round-19-2.md`.
+  trace entry omitted it. The owner then photographed the graphical GRUB menu,
+  which confirms Larry booted UEFI: the working trace boot **did** have
+  `console=ttyS0`, so the serial console is less likely to be the cause. The
+  entry stays as a controlled comparison. See `docs/round-19-2.md`.
 - `reawakening-os-0.3.0-r19.1-amd64.iso` builds end to end and is
   **1,399,652,352 bytes** with SHA256
   (`fccb5d775fa7eaaac0ae3bc10930efe18780cffc91e910bf61a8db8bcc3ab697`). r19.1 is

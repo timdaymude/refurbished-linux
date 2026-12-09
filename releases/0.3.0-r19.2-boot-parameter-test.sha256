@@ -1,0 +1,32 @@
+61bf5e485e6ce40f6c6c76731c0b39f141088f9ef4967ce1369272c047258d23  reawakening-os-0.3.0-r19.2-amd64.iso
+
+Reawakening OS 0.3.0-r19.2 - boot parameter test. Diagnostic image, not a fix.
+
+The owner confirmed that r19.1's trace entry reaches the desktop on Larry
+(Lenovo IdeaPad Slim 3) with UEFI. That entry changes several parameters at
+once and, on the UEFI menu, still set console=ttyS0,115200. This image is r19.1
+byte for byte apart from one added entry in each menu:
+
+  Start Reawakening OS (no serial console)
+    boot=live components console=tty0 live-config.nottyautologin quiet splash
+  LABEL live-noserial
+    APPEND boot=live components console=tty0 live-config.nottyautologin quiet splash
+
+It is the normal entry with console=ttyS0,115200 removed and nothing else
+changed: the same kernel, the same initrd, the same squashfs (md5
+50ac7340a1eb894779157b22c4da8f17, taken out of the published r19.1 ISO), the
+same quiet and splash, the same packages.
+
+The normal entry, Safe Graphics, Recovery Text Console, Verbose Boot, Trace
+Boot and Memory Report are unchanged, and the serial console is still available
+on them. No default entry was changed, and no kernel, driver, firmware, package,
+installer or security setting was touched.
+
+Verified in QEMU only (UEFI normal, UEFI no-serial, UEFI trace, BIOS normal all
+reach the desktop), plus check-config and the ISO read-back. Larry has not run
+this image. The purpose is one comparison on the machine: if the no-serial entry
+boots and the normal entry does not, console=ttyS0,115200 is a contributing
+factor; if both behave the same, the serial console is ruled out and the
+diagnostic logging/timing difference is the next thing to study.
+
+See docs/round-19-2.md.

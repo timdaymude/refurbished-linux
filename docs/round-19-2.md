@@ -80,6 +80,17 @@ The firmware mode Larry used is the one fact that separates these two readings,
 and the boot menu itself shows it: the GRUB screen with the project's graphical
 theme is UEFI, and the blue `vesamenu` list with the ASCII artwork is BIOS.
 
+**The owner has since photographed the graphical GRUB menu, so Larry booted
+UEFI.** That settles it: the successful r19.1 trace boot carried
+`console=ttyS0,115200`, and the serial-console explanation is therefore
+**less** likely than the r19.1 text suggested. What remains as the difference
+between the working trace boot and the failing normal boot is the diagnostic
+logging - `loglevel=7`, `systemd.show_status=1`, `debug` - and the effect that
+more output has on the pace of startup. The new test entry still has value: it
+removes one variable on its own, and if the normal entry fails while it boots,
+the serial console becomes a contributing factor anyway. If both behave the
+same, the logging and timing path is the one to study next.
+
 What the other parameters actually do on this image:
 
 | parameter | effect here |

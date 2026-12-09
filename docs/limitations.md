@@ -731,8 +731,10 @@ OS. It is ordered by how much it could hurt.
   published menus showed that `try_boot` names both consoles and the entry's extra
   parameters are appended after them; only the BIOS (isolinux) trace entry omitted
   the serial port. So if the successful boot came from the GRUB menu, the serial
-  console was present and is not the cause. Which menu Larry used is not yet known;
-  the GRUB theme means UEFI, the blue text menu means BIOS.
+  console was present, so the serial console is not proven to be the cause. The owner
+  has since photographed the graphical GRUB menu: Larry booted **UEFI**, so the
+  successful trace boot did carry `console=ttyS0,115200` and the serial theory is less
+  likely. The diagnostic logging and the pace of startup are the next thing to examine.
 - **r19.2 adds one test entry and changes nothing else.** It is the normal entry
   minus `console=ttyS0,115200`, on the same kernel, initrd and squashfs. It is a
   local build, not a published release, because the brief was to isolate the

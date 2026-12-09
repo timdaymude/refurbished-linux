@@ -435,6 +435,7 @@ verify_iso() {
     # so it is checked as a binary: a menu that exists only on the medium is not
     # the menu a UEFI machine boots.
     for entry in "Start Reawakening OS" \
+                 "Start Reawakening OS (no serial console)" \
                  "Start Reawakening OS (safe graphics)" \
                  "Start Reawakening OS (recovery text console)" \
                  "Start Reawakening OS (trace boot)"; do
@@ -443,7 +444,7 @@ verify_iso() {
         grep -aqF "$entry" "$tmp/BOOTX64.EFI" ||
             die "the UEFI boot image does not carry the \"$entry\" entry"
     done
-    for label in live live-safe live-recovery live-trace; do
+    for label in live live-noserial live-safe live-recovery live-trace; do
         grep -q "^LABEL $label\$" "$tmp/isolinux.cfg" ||
             die "the BIOS menu has no $label entry"
     done
@@ -563,6 +564,11 @@ LABEL live
   MENU LABEL Start Reawakening OS
   KERNEL /live/vmlinuz
   APPEND initrd=/live/initrd.img boot=live components console=tty0 console=ttyS0,115200 live-config.nottyautologin quiet splash
+
+LABEL live-noserial
+  MENU LABEL Start Reawakening OS (no serial console)
+  KERNEL /live/vmlinuz
+  APPEND initrd=/live/initrd.img boot=live components console=tty0 live-config.nottyautologin quiet splash
 
 LABEL live-safe
   MENU LABEL Start Reawakening OS (safe graphics)
@@ -768,7 +774,7 @@ function try_boot {
         return
     fi
     echo "reawakening: loading the kernel from $1"
-    if linux ($1)/live/vmlinuz boot=live components console=tty0 console=ttyS0,115200 live-config.nottyautologin $2; then
+    if linux ($1)/live/vmlinuz boot=live components $live_console live-config.nottyautologin $2; then
         if initrd ($1)/live/initrd.img; then
             echo "reawakening: kernel and initrd read from $1; starting"
             boot
@@ -919,7 +925,24 @@ function no_medium {
 # Both views of the medium, in an order that makes the second candidate a
 # genuinely different device. $cand records how many were tried, so the failure
 # message can say "the only device" when that is the truth.
+# The console parameters. Both entries below keep the screen console (tty0),
+# so a machine that stops still shows its messages; they differ by the serial
+# port, which kernel printk writes to as well and which becomes /dev/console
+# because it is named last.
 function start_live {
+    set live_console=console=tty0 console=ttyS0,115200
+    live_boot "$1"
+}
+
+# The normal entry's parameters minus the serial console, and nothing else.
+# r19.2 adds it as a test entry so the owner can compare two boots that differ
+# by one parameter, on the same kernel, initrd and squashfs.
+function start_live_noserial {
+    set live_console=console=tty0
+    live_boot "$1"
+}
+
+function live_boot {
     set cand=
     if [ -n "$vtoyvdisk" ]; then
         # Ventoy's GRUB2 mode: Ventoy's own init needs Ventoy's own device.
@@ -977,6 +1000,14 @@ function start_live {
 menuentry "Start Reawakening OS" {
     start_live "quiet splash"
 }
+# The controlled test: the entry above, with `console=ttyS0,115200` removed and
+# no other change. On a machine whose firmware lists a serial port that never
+# drains, printk waits in that port and the boot stops while it is printing,
+# which looks exactly like a frozen console. A boot here and a stop on the entry
+# above is that case; a stop on both rules it out.
+menuentry "Start Reawakening OS (no serial console)" {
+    start_live_noserial "quiet splash"
+}
 # Hybrid graphics. This image sets MODULES=most, so nouveau is inside the
 # initramfs and udev binds it to an NVIDIA GPU before the live filesystem is
 # even mounted. On a laptop where that GPU is a 3D controller with no display
@@ -1003,12 +1034,11 @@ menuentry "Start Reawakening OS (verbose boot)" {
 # does not say why. Three things differ from the normal entry: every kernel and
 # systemd message is printed at loglevel=7 instead of the default warn level,
 # the graphical splash is off, and live-boot's own `debug` prints each device it
-# looks at for the squashfs. It also leaves `console=ttyS0` out on purpose: a
-# serial port that the firmware describes but that does not drain its FIFO can
-# stall a write, and this entry is the one that would still boot if that is what
-# is happening on the machine. Nothing else changes - same kernel, same initrd,
-# same squashfs - so a boot here and a failure with the normal entry is a
-# difference of these parameters alone.
+# looks at for the squashfs. Nothing else changes - same kernel, same initrd,
+# same squashfs. On the BIOS menu this entry also leaves `console=ttyS0` out;
+# on the GRUB menu it does not, because try_boot names the consoles and r19.1
+# shipped it that way. The "no serial console" entry above is the one that
+# removes the serial port and nothing else, so it is the entry to compare.
 menuentry "Start Reawakening OS (trace boot)" {
     start_live "loglevel=7 plymouth.enable=0 systemd.show_status=1 debug"
 }

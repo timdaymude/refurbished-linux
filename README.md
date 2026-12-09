@@ -42,6 +42,21 @@ icons, its own font, its own interaction model — running on top of the tiny
 
 **Verified**
 
+- **The newer desktop boots on Larry (owner, physical hardware).** r19.1's
+  **trace boot** reaches the graphical desktop on the Lenovo IdeaPad Slim 3: the
+  photo shows labwc, the Rust shell's bar and the four workspace boxes. That was
+  the first confirmed physical boot of an r19-series image there. The ordinary
+  entry on the same stick was not confirmed.
+- `reawakening-os-0.3.0-r19.2-amd64.iso` is a **local test image, not a release**
+  (1,399,652,352 bytes, sha256
+  `61bf5e485e6ce40f6c6c76731c0b39f141088f9ef4967ce1369272c047258d23`). It is
+  r19.1 with **one added entry**: the normal boot with `console=ttyS0,115200`
+  removed and nothing else changed, so Larry can compare two boots that differ
+  by one parameter on the same kernel, initrd and squashfs (md5
+  `50ac7340…`, taken from the r19.1 ISO). Reading the published menus showed
+  that r19.1's UEFI trace entry *still* carried `console=ttyS0` — only the BIOS
+  trace entry omitted it — so the trace success does not yet prove the serial
+  console is the cause. See `docs/round-19-2.md`.
 - `reawakening-os-0.3.0-r19.1-amd64.iso` builds end to end and is
   **1,399,652,352 bytes** with SHA256
   (`fccb5d775fa7eaaac0ae3bc10930efe18780cffc91e910bf61a8db8bcc3ab697`). r19.1 is

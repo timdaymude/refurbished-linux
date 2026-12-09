@@ -720,3 +720,28 @@ OS. It is ordered by how much it could hurt.
   QEMU with the r18.7 bar (no workspace boxes), which proves the file swap works and
   nothing about Larry. Its sha256 is recorded in `docs/round-19-1.md` and it was not
   published.
+
+## Round 19.2 — one parameter at a time
+
+- **r19.1's trace boot is confirmed on Larry, but the normal entry is not.** The
+  owner's photo shows labwc, the Rust shell and the four workspace boxes, so the r19
+  desktop runs on this machine. That does not make the ordinary boot work, and no
+  correction is confirmed yet.
+- **The r19.1 trace entry on UEFI still set `console=ttyS0,115200`.** Reading the
+  published menus showed that `try_boot` names both consoles and the entry's extra
+  parameters are appended after them; only the BIOS (isolinux) trace entry omitted
+  the serial port. So if the successful boot came from the GRUB menu, the serial
+  console was present and is not the cause. Which menu Larry used is not yet known;
+  the GRUB theme means UEFI, the blue text menu means BIOS.
+- **r19.2 adds one test entry and changes nothing else.** It is the normal entry
+  minus `console=ttyS0,115200`, on the same kernel, initrd and squashfs. It is a
+  local build, not a published release, because the brief was to isolate the
+  parameter before shipping a fix. If the entry boots and the normal entry does not,
+  the serial console is a confirmed contributing factor and the default entries can
+  drop it; if neither boots, it is ruled out.
+- **No ACPI workaround, kernel change or driver change was made.** `AE_ALREADY_EXISTS`
+  is printed by the firmware's own tables on machines that boot normally; it is a
+  clue, not a cause.
+- **Both r19.2 boots were checked in QEMU only.** QEMU has no i915 and no phantom
+  UART, so it cannot reproduce the failure or confirm the fix. Larry's normal boot is
+  the acceptance test.

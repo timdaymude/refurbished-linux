@@ -938,6 +938,35 @@ else
     err "the trace entry does not show the stage it reached"
 fi
 
+echo "== r19.2: one test entry that differs from the normal entry by the serial console"
+# The owner's confirmed result is that r19.1's trace boot reaches the desktop on
+# Larry. That entry changes several parameters at once, so it cannot say which
+# one mattered. The test entry below is the normal entry minus `console=ttyS0`
+# alone: same kernel, initrd, squashfs, quiet and splash. The normal entry must
+# stay byte for byte as it was, or there is nothing to compare against.
+if grep -q 'menuentry "Start Reawakening OS (no serial console)"' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'LABEL live-noserial' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'start_live_noserial "quiet splash"' "$ROOT/scripts/mkiso.sh"; then
+    ok "BIOS and UEFI menus both offer the normal boot without the serial console"
+else
+    err "the serial-console test entry is missing from one of the menus"
+fi
+noserial_label=$(sed -n '/^LABEL live-noserial/,/^$/p' "$ROOT/scripts/mkiso.sh")
+if printf '%s\n' "$noserial_label" | grep -q 'console=tty0 ' && \
+   printf '%s\n' "$noserial_label" | grep -q 'quiet splash' && \
+   ! printf '%s\n' "$noserial_label" | grep -q 'ttyS0'; then
+    ok "the test entry keeps quiet, splash and the screen console, and drops only the serial port"
+else
+    err "the test entry changes more than the serial console"
+fi
+if grep -q 'set live_console=console=tty0$' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'set live_console=console=tty0 console=ttyS0,115200$' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'start_live "quiet splash"$' "$ROOT/scripts/mkiso.sh"; then
+    ok "the normal entry is unchanged and the serial console is still available"
+else
+    err "the normal entry or the serial console was changed"
+fi
+
 echo ""
 if [ "$fail" -eq 0 ]; then
     echo "check-config: all checks passed"

@@ -938,33 +938,32 @@ else
     err "the trace entry does not show the stage it reached"
 fi
 
-echo "== r19.2: one test entry that differs from the normal entry by the serial console"
-# The owner's confirmed result is that r19.1's trace boot reaches the desktop on
-# Larry. That entry changes several parameters at once, so it cannot say which
-# one mattered. The test entry below is the normal entry minus `console=ttyS0`
-# alone: same kernel, initrd, squashfs, quiet and splash. The normal entry must
-# stay byte for byte as it was, or there is nothing to compare against.
-if grep -q 'menuentry "Start Reawakening OS (no serial console)"' "$ROOT/scripts/mkiso.sh" && \
-   grep -q 'LABEL live-noserial' "$ROOT/scripts/mkiso.sh" && \
-   grep -q 'start_live_noserial "quiet splash"' "$ROOT/scripts/mkiso.sh"; then
-    ok "BIOS and UEFI menus both offer the normal boot without the serial console"
+echo "== r19.3: the working normal boot, with no test entry left in the menu"
+# r19.2's single-parameter test entry did its job on Larry: the normal entry
+# reached the desktop twice, and the no-serial entry booted as well. The menu of
+# an installation candidate should not carry a test entry, so it is gone. The
+# normal entry must stay byte for byte the one that booted, or this image is not
+# the one the owner tested.
+if grep -q 'menuentry "Start Reawakening OS (no serial console)"' "$ROOT/scripts/mkiso.sh" || \
+   grep -q 'LABEL live-noserial' "$ROOT/scripts/mkiso.sh" || \
+   grep -q 'start_live_noserial' "$ROOT/scripts/mkiso.sh"; then
+    err "the r19.2 test entry is still in the menu"
 else
-    err "the serial-console test entry is missing from one of the menus"
+    ok "the single-parameter test entry is gone from both menus, as intended for an installable image"
 fi
-noserial_label=$(sed -n '/^LABEL live-noserial/,/^$/p' "$ROOT/scripts/mkiso.sh")
-if printf '%s\n' "$noserial_label" | grep -q 'console=tty0 ' && \
-   printf '%s\n' "$noserial_label" | grep -q 'quiet splash' && \
-   ! printf '%s\n' "$noserial_label" | grep -q 'ttyS0'; then
-    ok "the test entry keeps quiet, splash and the screen console, and drops only the serial port"
+if grep -q 'set live_console=console=tty0 console=ttyS0,115200$' "$ROOT/scripts/mkiso.sh" && \
+   grep -q 'start_live "quiet splash"$' "$ROOT/scripts/mkiso.sh" && \
+   ! grep -q 'live_console=.*\(loglevel\|nomodeset\|acpi\)' "$ROOT/scripts/mkiso.sh"; then
+    ok "the normal entry is the tested one: quiet, splash, screen and serial console, no extra parameter"
 else
-    err "the test entry changes more than the serial console"
+    err "the normal entry was changed"
 fi
-if grep -q 'set live_console=console=tty0$' "$ROOT/scripts/mkiso.sh" && \
-   grep -q 'set live_console=console=tty0 console=ttyS0,115200$' "$ROOT/scripts/mkiso.sh" && \
-   grep -q 'start_live "quiet splash"$' "$ROOT/scripts/mkiso.sh"; then
-    ok "the normal entry is unchanged and the serial console is still available"
+normal_and_safe=$(sed -n '/^menuentry "Start Reawakening OS" {/,/^}/p;/^menuentry "Start Reawakening OS (safe graphics)" {/,/^}/p' \
+    "$ROOT/scripts/mkiso.sh")
+if printf '%s\n' "$normal_and_safe" | grep -q 'nomodeset\|acpi=off\|acpi=ht\|acpi_enforce_resources'; then
+    err "an ACPI or modeset workaround was added to the normal or safe-graphics entry"
 else
-    err "the normal entry or the serial console was changed"
+    ok "the normal and safe-graphics entries carry no ACPI or modeset workaround"
 fi
 
 echo ""

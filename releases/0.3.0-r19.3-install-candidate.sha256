@@ -1,0 +1,35 @@
+08db940edb5af4d7e86b547326a48df4e5e2291c770bf95749218702dc7ab2ed  reawakening-os-0.3.0-r19.3-amd64.iso
+
+Reawakening OS 0.3.0-r19.3 - installation candidate (release candidate).
+
+The r19 system, byte for byte (squashfs md5 50ac7340a1eb894779157b22c4da8f17,
+the same file as r19, r19.1 and r19.2), with the r19.2 boot-parameter test entry
+removed. The normal entry is unchanged, character for character, from the one
+that booted to the desktop twice on Larry (Lenovo IdeaPad Slim 3, i3-N305):
+
+  boot=live components console=tty0 console=ttyS0,115200 live-config.nottyautologin quiet splash
+
+Entries: Start Reawakening OS (normal), safe graphics, recovery text console,
+verbose boot, trace boot, memory report, boot diagnostics. Safe Graphics,
+Recovery, Verbose and Trace are unchanged; the serial console stays available.
+
+No kernel, driver, firmware, package or installer change. No ACPI workaround:
+the ACPI BIOS Error lines Larry prints are firmware noise from a duplicated
+named object, the boot reaches the desktop with them, and no kernel option
+filters ACPI messages without also hiding real error-level output.
+
+Verified in QEMU only: UEFI, BIOS and safe graphics to the desktop; a full
+Calamares install into a blank 12 GiB virtual disk reaching "All done" (shown
+only when calamares-finalize and calamares-verify both pass: live account and
+its sudoers rule gone, new account in sudo with a password, fstab root entry,
+initramfs present); and that installed disk booting alone, with no medium
+attached, to its own desktop.
+
+Not verified: an installation on physical hardware, Secure Boot, and the i915
+desktop on Larry.
+
+There is no in-place upgrade. The installer erases the chosen disk: an install
+replaces the existing system and the files on that disk. Back up first. r18.7
+stays published for rollback.
+
+See docs/round-19-3.md.

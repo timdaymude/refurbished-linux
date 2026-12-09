@@ -3,6 +3,34 @@
 This is the list you should read before believing a claim about Reawakening
 OS. It is ordered by how much it could hurt.
 
+## Round 19.3: the installation candidate, and what is still open
+
+- **No installation has been made on physical hardware.** Every install in this
+  round was QEMU with a virtual disk: Calamares wrote to a blank 12 GiB image,
+  reported All done, and that image then booted alone to its own desktop. Real
+  firmware, a real internal disk and a real ESP are untested.
+- **The earlier stops on Larry are recorded, not explained.** The normal entry
+  now boots there twice, so the ordinary configuration is not definitively
+  broken, but nothing here says what stopped the earlier attempts. Slower
+  startup and an intermittent fault remain candidates. A boot that stops again
+  should be followed with the trace entry, not with a guess.
+- **The ACPI BIOS Error lines stay.** They come from the firmware defining the
+  same named object twice; the boot reaches the desktop with them. No kernel
+  option filters ACPI messages only: `loglevel=3` would hide every error-level
+  line, and `acpi=off` would disable power and thermal handling. They remain in
+  `journalctl -k` and `dmesg` either way. A machine that stops *and* prints them
+  is a different fault and is not covered by this decision.
+- **There is no in-place upgrade.** The installer erases the chosen disk: the
+  previous system, its applications, its settings and its home directory are
+  gone. The r18.7 ISO stays published for rollback, and a backup is needed
+  before an install on any machine that is in use.
+- **Boot time under SeaBIOS in QEMU is longer than under OVMF.** The same image
+  was still at the tty1 text console when photographed at 330 s and showed the
+  desktop at 430 s. That is a measurement here, not a limit of the image, and it
+  is why a slow boot should not be read as a failure.
+- **The installer's progress page draws its slide text on a white panel.** It is
+  the r14 cosmetic bug, unchanged; the install itself is unaffected.
+
 ## Round 18.8: the black screen after the menu is not yet proven fixed
 
 - **Nothing here was reproduced on the laptop.** The build environment has no

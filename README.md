@@ -47,7 +47,32 @@ icons, its own font, its own interaction model — running on top of the tiny
   photo shows labwc, the Rust shell's bar and the four workspace boxes. That was
   the first confirmed physical boot of an r19-series image there. The ordinary
   entry on the same stick was not confirmed.
-- `reawakening-os-0.3.0-r19.2-amd64.iso` is a **local test image, not a release**
+- `reawakening-os-0.3.0-r19.3-amd64.iso` is the **installation candidate**
+  (1,399,652,352 bytes, sha256
+  `08db940edb5af4d7e86b547326a48df4e5e2291c770bf95749218702dc7ab2ed`). It is the
+  r19 root system byte for byte - the squashfs read back out of the ISO is md5
+  `50ac7340a1eb894779157b22c4da8f17`, the same file as r19, r19.1 and r19.2 - so
+  every r19 improvement is present and unchanged: the four unnumbered workspace
+  boxes, the centred launcher group, the 11 px launcher scrollbar, Cockpit's
+  refusal of passwordless accounts, the installer's space floor and the fatal
+  live-account removal, and the HP Safe Graphics path. The only change is the
+  boot menu: the r19.2 test entry is gone, and the **normal entry is unchanged**,
+  character for character, from the one that booted twice on Larry. The other
+  entries (safe graphics, recovery text console, verbose, trace, memory report,
+  diagnostics) stay as support paths. Verified in QEMU: UEFI, BIOS and safe
+  graphics boot to the desktop; a full Calamares install into a blank 12 GiB
+  virtual disk reached **All done** (a page Calamares only shows when the
+  finalize and verify jobs pass, so the live account and its sudoers rule were
+  gone, the new account was in `sudo` with a password, and fstab and the
+  initramfs were correct); and the installed disk booted **alone**, with no
+  medium attached, to its own desktop. Not verified: an install on physical
+  hardware. **There is no in-place upgrade**: the installer erases the chosen
+  disk, so an installation on Larry replaces r18.7 and every file on that disk.
+  The ACPI error lines Larry prints were left alone and documented instead - no
+  kernel option filters ACPI messages without also hiding real errors. See
+  `docs/round-19-3.md`.
+- `reawakening-os-0.3.0-r19.2-amd64.iso` is a published **diagnostic** image
+  (`v0.3.0-r19.2`, prerelease), not a fix
   (1,399,652,352 bytes, sha256
   `61bf5e485e6ce40f6c6c76731c0b39f141088f9ef4967ce1369272c047258d23`). It is
   r19.1 with **one added entry**: the normal boot with `console=ttyS0,115200`
@@ -57,8 +82,10 @@ icons, its own font, its own interaction model — running on top of the tiny
   that r19.1's UEFI trace entry *still* carried `console=ttyS0` — only the BIOS
   trace entry omitted it. The owner then photographed the graphical GRUB menu,
   which confirms Larry booted UEFI: the working trace boot **did** have
-  `console=ttyS0`, so the serial console is less likely to be the cause. The
-  entry stays as a controlled comparison. See `docs/round-19-2.md`.
+  `console=ttyS0`. On Larry the normal entry then booted to the desktop **twice**
+  without any key press, and the no-serial entry booted as well - so the serial
+  console is ruled out, and the ordinary configuration is not definitively
+  broken. The earlier stops are still unexplained. See `docs/round-19-2.md`.
 - `reawakening-os-0.3.0-r19.1-amd64.iso` builds end to end and is
   **1,399,652,352 bytes** with SHA256
   (`fccb5d775fa7eaaac0ae3bc10930efe18780cffc91e910bf61a8db8bcc3ab697`). r19.1 is

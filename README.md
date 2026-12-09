@@ -4,7 +4,7 @@
 
 A small, quick, browser-first operating system for computers that modern systems
 have left behind: dual-core, 2 GB of RAM, an old integrated GPU, a spinning disk.
-Version **0.3.0** (release r18.7, test image) — dark by default, with a bootable ISO that
+Version **0.3.0** (installation candidate r19.3; last stable install base r18.7) — dark by default, with a bootable ISO that
 installs with the Calamares graphical installer and ships the Reawakening
 wallpapers.
 
@@ -42,11 +42,13 @@ icons, its own font, its own interaction model — running on top of the tiny
 
 **Verified**
 
-- **The newer desktop boots on Larry (owner, physical hardware).** r19.1's
-  **trace boot** reaches the graphical desktop on the Lenovo IdeaPad Slim 3: the
-  photo shows labwc, the Rust shell's bar and the four workspace boxes. That was
-  the first confirmed physical boot of an r19-series image there. The ordinary
-  entry on the same stick was not confirmed.
+- **The ordinary boot works on Larry (owner, physical hardware).** r19.1's
+  **trace boot** reached the graphical desktop on the Lenovo IdeaPad Slim 3
+  first, and then **r19.2's normal entry reached it twice**, with no key press:
+  labwc, the Rust shell's bar, the four workspace boxes. The no-serial entry
+  booted as well. So the ordinary configuration is not definitively broken, the
+  serial console is ruled out, and the earlier stops are still unexplained.
+  ACPI `AE_ALREADY_EXISTS` lines print on those successful boots.
 - `reawakening-os-0.3.0-r19.3-amd64.iso` is the **installation candidate**
   (1,399,652,352 bytes, sha256
   `08db940edb5af4d7e86b547326a48df4e5e2291c770bf95749218702dc7ab2ed`). It is the

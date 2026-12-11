@@ -13,9 +13,7 @@ qt6-wayland
 # Pictures: Ristretto, the XFCE image viewer. It browses the other pictures in
 # the same folder with the arrow keys, zooms and goes fullscreen, and 0960 makes
 # it the handler for the common picture formats, so a picture opens in a viewer
-# instead of a browser tab. It needs the GTK 3 libraries this image already has;
-# the recommended thumbnail daemon (tumbler) is deliberately not installed, so
-# nothing new runs in the background.
+# instead of a browser tab. It needs the GTK 3 libraries this image already has.
 ristretto
 # The thumbnail service Ristretto asks for by name. Without it the viewer shows
 # a modal "thumbnailer-service can not be reached" warning on the first picture

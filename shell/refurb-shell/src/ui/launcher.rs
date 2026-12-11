@@ -732,7 +732,6 @@ mod tests {
         let lay = layout(1280.0, 800.0);
         let (track, _) = scrollbar(lay.grid, rows_total(25), rows_visible(lay.grid), 0)
             .expect("25 applications do not fit");
-        eprintln!("track {track:?} grid {:?}", lay.grid);
         let resolve = |x: f32, y: f32| {
             hits.iter()
                 .rev()

@@ -83,7 +83,7 @@ pub fn rows_visible(grid: Rect) -> usize {
 }
 
 /// Total rows needed for `count` applications.
-fn rows_total(count: usize) -> usize {
+pub fn rows_total(count: usize) -> usize {
     count.div_ceil(COLS)
 }
 
@@ -91,6 +91,43 @@ fn rows_total(count: usize) -> usize {
 /// the launcher surface's own size, so this is exact for the screen in use.
 pub fn max_scroll(w: u32, h: u32, count: usize) -> usize {
     rows_total(count).saturating_sub(rows_visible(layout(w as f32, h as f32).grid))
+}
+
+/// The scrollbar's track and thumb for a viewport showing `visible` of `total`
+/// rows, starting at `first`. `None` when every row already fits.
+///
+/// The drawing code and the session both call this, so what the mouse grabs is
+/// exactly the strip that is painted, and a drag cannot disagree with the
+/// scroll the wheel produces.
+pub fn scrollbar(grid: Rect, total: usize, visible: usize, first: usize) -> Option<(Rect, Rect)> {
+    if total <= visible {
+        return None;
+    }
+    let track = render::rect(grid.right() + 3.0, grid.y() + 2.0, 11.0, grid.height() - 4.0);
+    let thumb_h = (track.height() * visible as f32 / total as f32).max(28.0);
+    let last = total - visible;
+    let travel = if last > 0 {
+        first.min(last) as f32 / last as f32
+    } else {
+        0.0
+    };
+    let thumb = render::rect(
+        track.x(),
+        track.y() + (track.height() - thumb_h) * travel,
+        track.width(),
+        thumb_h,
+    );
+    Some((track, thumb))
+}
+
+/// The first row the thumb points at when the pointer is at `y`, having taken
+/// hold `grab` pixels below the thumb's top edge. A press on the track itself
+/// takes hold of the thumb's middle, which is a jump to that place in the list.
+pub fn row_at(track: Rect, thumb_h: f32, grab: f32, y: f32, total: usize, visible: usize) -> usize {
+    let travel = (track.height() - thumb_h).max(1.0);
+    let fraction = ((y - grab - track.y()) / travel).clamp(0.0, 1.0);
+    let last = total.saturating_sub(visible);
+    (fraction * last as f32).round() as usize
 }
 
 pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
@@ -272,24 +309,21 @@ fn applications_grid(cx: &mut Ctx, lay: &Layout) {
     // A thumb, only when there is more than one screenful: it is how the grid
     // says "there is more below" without a sentence. Eleven pixels wide, which
     // is a target a mouse or a touchpad can actually grab; the height is kept
-    // above one comfortable click as well.
-    if total > visible {
-        let track = render::rect(area.right() + 3.0, area.y() + 2.0, 11.0, area.height() - 4.0);
+    // above one comfortable click as well. The whole track is a hit region, so
+    // the pointer can hold the thumb and drag it; the session does the rest.
+    if let Some((track, thumb)) = scrollbar(area, total, visible, first) {
         render::round(cx.pm, track, 5.5, theme::line_soft());
-        let thumb_h = (track.height() * visible as f32 / total as f32).max(28.0);
-        let last = total - visible;
-        let travel = if last > 0 {
-            (first.min(last) as f32) / last as f32
-        } else {
-            0.0
-        };
-        let thumb = render::rect(
-            track.x(),
-            track.y() + (track.height() - thumb_h) * travel,
-            track.width(),
-            thumb_h,
-        );
         render::round(cx.pm, thumb, 5.5, theme::ink_faint());
+        // The clickable strip is a little wider than the painted one: an 11 px
+        // bar is easy to miss by a pixel, and the padding stays outside the
+        // grid's tiles, so nothing else loses its click.
+        let target = render::rect(
+            track.x() - 3.0,
+            track.y() - 2.0,
+            track.width() + 6.0,
+            track.height() + 4.0,
+        );
+        cx.hit(target, Action::LauncherScrollbar);
     }
 }
 
@@ -662,6 +696,84 @@ mod tests {
             "no application icon belongs in the corner of the screen"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_scrollbar_thumb_follows_the_fraction_of_the_list_on_screen() {
+        let lay = layout(1280.0, 800.0);
+        let visible = rows_visible(lay.grid);
+        let total = 40;
+        // Nothing to drag when every row fits.
+        assert!(scrollbar(lay.grid, visible, visible, 0).is_none());
+
+        let (track, thumb) = scrollbar(lay.grid, total, visible, 0).expect("a list longer than the grid");
+        assert!(track.width() > 6.0, "the track is wide enough to grab");
+        assert!(thumb.height() >= 28.0, "the thumb is at least one comfortable click");
+        assert_eq!(thumb.y(), track.y(), "at the top of the list the thumb is at the top");
+        assert!(thumb.bottom() <= track.bottom() + 0.5);
+
+        let last = total - visible;
+        let (_, at_end) = scrollbar(lay.grid, total, visible, last).unwrap();
+        assert!(
+            (at_end.bottom() - track.bottom()).abs() < 0.5,
+            "at the last row the thumb sits at the bottom"
+        );
+    }
+
+    #[test]
+    fn a_press_on_the_scrollbar_is_a_scrollbar_press() {
+        // The painted strip and the clickable strip are the same rectangle: a
+        // press anywhere on the track must reach the session, not the card.
+        let mut state = crate::ui::App::new();
+        state.st.apps = (0..25).map(|i| app("a", &format!("App {i:02}"))).collect();
+        state.st.app_order = apps::alphabetical(&state.st.apps);
+        state.st.launcher_open = true;
+        let (_, hits) = state.render(crate::ui::Surface::Launcher, 1280, 800);
+        let lay = layout(1280.0, 800.0);
+        let (track, _) = scrollbar(lay.grid, rows_total(25), rows_visible(lay.grid), 0)
+            .expect("25 applications do not fit");
+        eprintln!("track {track:?} grid {:?}", lay.grid);
+        let resolve = |x: f32, y: f32| {
+            hits.iter()
+                .rev()
+                .find(|(r, _)| crate::render::contains(*r, x, y))
+                .map(|(_, a)| a.clone())
+        };
+        let x = track.x() + track.width() / 2.0;
+        assert_eq!(
+            resolve(x, track.y() + 12.0),
+            Some(Action::LauncherScrollbar)
+        );
+        assert_eq!(
+            resolve(x, track.bottom() - 12.0),
+            Some(Action::LauncherScrollbar)
+        );
+        // The wheel and the arrow keys are untouched: the grid is still a tile.
+        assert!(matches!(
+            resolve(lay.grid.x() + 40.0, lay.grid.y() + 40.0),
+            Some(Action::Launch(_))
+        ));
+    }
+
+    #[test]
+    fn a_drag_maps_the_pointer_back_to_a_row_of_the_list() {
+        let lay = layout(1280.0, 800.0);
+        let visible = rows_visible(lay.grid);
+        let total = 40;
+        let last = total - visible;
+        let (track, thumb) = scrollbar(lay.grid, total, visible, 0).unwrap();
+        // Grabbing the thumb where it is and dragging to the bottom reaches the
+        // last row; dragging back to the top returns to the first.
+        assert_eq!(row_at(track, thumb.height(), 0.0, track.y(), total, visible), 0);
+        assert_eq!(
+            row_at(track, thumb.height(), 0.0, track.bottom(), total, visible),
+            last
+        );
+        // A press below the thumb takes hold of its middle, so the thumb lands
+        // centred on the pointer instead of jumping by its own height.
+        let middle = thumb.height() / 2.0;
+        let row = row_at(track, thumb.height(), middle, track.y() + track.height() / 2.0, total, visible);
+        assert_eq!(row, (last + 1) / 2, "halfway down the track is halfway down the list");
     }
 
     #[test]

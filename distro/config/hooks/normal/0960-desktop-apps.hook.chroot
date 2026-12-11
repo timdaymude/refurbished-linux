@@ -1,6 +1,6 @@
 #!/bin/sh
-# The two small desktop conveniences: a text editor that is called what it is,
-# and a "New Text Document" template.
+# The small desktop conveniences: a text editor that is called what it is, an
+# image viewer for the pictures in a folder, and a "New Text Document" template.
 set -e
 
 # ---- Text Editor ---------------------------------------------------------
@@ -54,6 +54,31 @@ application/vnd.rar=xarchiver.desktop
 EOF
 fi
 
+# ---- Pictures ------------------------------------------------------------
+#
+# Ristretto is the viewer for the common picture formats, so opening a photo in
+# the file manager shows the photo and the rest of its folder instead of opening
+# a browser tab. It is appended to the same list, not written as a second file.
+# Brave still registers image/* itself, so "Open With Brave" remains available.
+viewer=""
+for entry in /usr/share/applications/org.xfce.ristretto.desktop \
+             /usr/share/applications/ristretto.desktop; do
+    [ -f "$entry" ] || continue
+    viewer=$(basename "$entry")
+done
+
+if [ -n "$viewer" ]; then
+    cat >> /etc/xdg/mimeapps.list <<EOF
+image/jpeg=$viewer
+image/png=$viewer
+image/gif=$viewer
+image/webp=$viewer
+image/bmp=$viewer
+image/x-bmp=$viewer
+image/tiff=$viewer
+EOF
+fi
+
 command -v update-desktop-database >/dev/null 2>&1 &&
     update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
 
@@ -68,4 +93,4 @@ if [ ! -e "/etc/skel/Templates/New Text Document.txt" ]; then
 fi
 chmod 0644 "/etc/skel/Templates/New Text Document.txt"
 
-echo "0960-desktop-apps: Text Editor is $editor; New Text Document template installed"
+echo "0960-desktop-apps: Text Editor is $editor; picture viewer is ${viewer:-none}; New Text Document template installed"

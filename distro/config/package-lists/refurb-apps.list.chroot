@@ -10,6 +10,19 @@ jellyfin-media-player
 # through XWayland: it still starts, but with a different scaling and input path
 # than every other window on this desktop.
 qt6-wayland
+# Pictures: Ristretto, the XFCE image viewer. It browses the other pictures in
+# the same folder with the arrow keys, zooms and goes fullscreen, and 0960 makes
+# it the handler for the common picture formats, so a picture opens in a viewer
+# instead of a browser tab. It needs the GTK 3 libraries this image already has;
+# the recommended thumbnail daemon (tumbler) is deliberately not installed, so
+# nothing new runs in the background.
+ristretto
+# The thumbnail service Ristretto asks for by name. Without it the viewer shows
+# a modal "thumbnailer-service can not be reached" warning on the first picture
+# and its thumbnail strip stays empty. It is D-Bus activated: nothing runs at
+# login, and it is only started while a program asks for a thumbnail. About
+# 6.5 MB installed, most of it poppler for PDF thumbnails.
+tumbler
 
 # VA-API: hardware video decoding. The drivers are in the desktop list; these
 # are the client libraries and the diagnostic that says whether the GPU can

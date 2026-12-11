@@ -152,6 +152,9 @@ pub enum Action {
     LauncherMenuClose,
     /// Scroll the All Applications grid by this many rows (negative is up).
     LauncherScroll(i32),
+    /// A press on the launcher's scrollbar: the session takes hold of the thumb
+    /// and follows the pointer until the button is released.
+    LauncherScrollbar,
     /// Move the keyboard selection through the grid or the search results:
     /// -1 / +1 is one application, -5 / +5 is a whole row of the grid.
     LauncherMove(i32),

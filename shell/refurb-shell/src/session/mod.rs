@@ -151,6 +151,16 @@ struct DisplayDrag {
     moved: bool,
 }
 
+/// The launcher's scrollbar being dragged: its track, the thumb's height and
+/// where in the thumb the pointer took hold. Kept in the session for the same
+/// reason as `DisplayDrag`: it spans pointer motion events.
+#[derive(Clone, Copy)]
+struct ScrollDrag {
+    track: Rect,
+    thumb_h: f32,
+    grab: f32,
+}
+
 struct TlEntry {
     handle: zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1,
     title: String,
@@ -291,6 +301,8 @@ pub struct Session {
     pointer_focus: Option<Surface>,
     pointer_pos: (f64, f64),
     drag: Option<(SliderKind, Rect)>,
+    /// The launcher scrollbar under the pointer, between a press and its release.
+    launcher_drag: Option<ScrollDrag>,
     last_tick: Instant,
     last_status: Instant,
     /// Surfaces whose contents changed and that still need a frame. Painting is
@@ -462,6 +474,7 @@ pub fn run() -> Result<(), String> {
         pointer_focus: None,
         pointer_pos: (0.0, 0.0),
         drag: None,
+        launcher_drag: None,
         last_tick: now,
         last_status: now,
         dirty: Vec::new(),
@@ -1313,6 +1326,7 @@ impl Session {
                     self.app.st.launcher_scroll = next.clamp(0, max) as usize;
                 }
             }
+            Action::LauncherScrollbar => {}
             Action::LauncherMove(delta) => {
                 let order = self.app.launcher_order();
                 if order.is_empty() {
@@ -2873,6 +2887,7 @@ impl Session {
         const RIGHT: u32 = 0x111;
         if !pressed {
             self.pointer_down = false;
+            self.launcher_drag = None;
             if self.app.st.desk.press.take().is_some() {
                 // Dropping an icon is the moment its position becomes the one
                 // the next session opens with.
@@ -3014,6 +3029,34 @@ impl Session {
                     self.dispatch(Action::BrightnessSet(value));
                 }
             }
+            Action::LauncherScrollbar => {
+                // Take hold of the thumb where the pointer touched it, or of its
+                // middle when the press landed on the track, and move the grid
+                // there at once. The rest of the drag is pointer motion (see
+                // `on_pointer_motion`) and ends with the release.
+                let (w, h) = self.launcher_size();
+                let lay = ui::launcher::layout(w as f32, h as f32);
+                let total = ui::launcher::rows_total(self.app.st.apps.len());
+                let visible = ui::launcher::rows_visible(lay.grid);
+                let first = self.app.st.launcher_scroll;
+                if let Some((track, thumb)) = ui::launcher::scrollbar(lay.grid, total, visible, first) {
+                    let grab = if y >= thumb.y() && y <= thumb.bottom() {
+                        y - thumb.y()
+                    } else {
+                        thumb.height() / 2.0
+                    };
+                    self.launcher_drag = Some(ScrollDrag {
+                        track,
+                        thumb_h: thumb.height(),
+                        grab,
+                    });
+                    self.app.st.launcher_scroll =
+                        ui::launcher::row_at(track, thumb.height(), grab, y, total, visible);
+                    // A press on the track jumps the list at once: it has to be
+                    // painted, or the click looks like it did nothing.
+                    self.invalidate(Some(Surface::Launcher));
+                }
+            }
             other => {
                 let _ = serial;
                 self.dispatch(other);
@@ -3095,6 +3138,27 @@ impl Session {
                 }
                 return;
             }
+        }
+        // Dragging the launcher's scrollbar: the thumb follows the pointer and
+        // the grid moves with it, in whole rows, until the button is released.
+        if let Some(drag) = self.launcher_drag {
+            let (w, h) = self.launcher_size();
+            let lay = ui::launcher::layout(w as f32, h as f32);
+            let total = ui::launcher::rows_total(self.app.st.apps.len());
+            let visible = ui::launcher::rows_visible(lay.grid);
+            let row = ui::launcher::row_at(
+                drag.track,
+                drag.thumb_h,
+                drag.grab,
+                position.1 as f32,
+                total,
+                visible,
+            );
+            if row != self.app.st.launcher_scroll {
+                self.app.st.launcher_scroll = row;
+                self.invalidate(Some(Surface::Launcher));
+            }
+            return;
         }
         if let Some((kind, rect)) = self.drag {
             if let Some(value) = fraction(rect, position.0 as f32) {
@@ -3980,6 +4044,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for Session {
                 // leave the shell thinking it was still dragging, and the next
                 // poll then fought the slider.
                 session.drag = None;
+                session.launcher_drag = None;
                 session.redraw_visible();
             }
             wl_pointer::Event::Motion {

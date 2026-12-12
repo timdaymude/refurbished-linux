@@ -4,7 +4,7 @@
 
 A small, quick, browser-first operating system for computers that modern systems
 have left behind: dual-core, 2 GB of RAM, an old integrated GPU, a spinning disk.
-Version **0.3.0** (installation candidate r19.3; last stable install base r18.7) — dark by default, with a bootable ISO that
+Version **0.3.0** (candidate r19.4; known-good r19.3) — dark by default, with a bootable ISO that
 installs with the Calamares graphical installer and ships the Reawakening
 wallpapers.
 
@@ -49,7 +49,17 @@ icons, its own font, its own interaction model — running on top of the tiny
   booted as well. So the ordinary configuration is not definitively broken, the
   serial console is ruled out, and the earlier stops are still unexplained.
   ACPI `AE_ALREADY_EXISTS` lines print on those successful boots.
-- `reawakening-os-0.3.0-r19.3-amd64.iso` is the **installation candidate**
+- `reawakening-os-0.3.0-r19.4-amd64.iso` is the **current candidate**
+  (`v0.3.0-r19.4`, prerelease; 1,413,529,600 bytes, sha256
+  `3b7dddea02214001a2e1d160aa61b40cb12595af037b05bdce537549103d8cc9`). It is
+  r19.3 with two usability changes and no boot, kernel, driver, firmware or
+  installer change: a picture opens in Ristretto and the arrow keys move
+  through its folder, with zoom and fullscreen, and the file manager still
+  offers Brave; the launcher's All Applications scrollbar can be dragged while
+  the wheel and the arrow keys keep working. Verified in QEMU only. **No
+  in-place upgrade** — the installer erases the disk. See
+  `docs/round-19-4.md`.
+- `reawakening-os-0.3.0-r19.3-amd64.iso` was the **installation candidate**
   (1,399,652,352 bytes, sha256
   `08db940edb5af4d7e86b547326a48df4e5e2291c770bf95749218702dc7ab2ed`). It is the
   r19 root system byte for byte - the squashfs read back out of the ISO is md5

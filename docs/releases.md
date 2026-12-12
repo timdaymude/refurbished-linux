@@ -6,6 +6,7 @@ full per-release report.
 
 | Release | Size (bytes) | SHA256 | Published | Local copy |
 |---|---|---|---|---|
+| 0.3.0-r19.4 pictures open in Ristretto (arrow keys through the folder, zoom, fullscreen; the file manager still offers Brave) and the launcher's All Applications scrollbar drags; no boot, kernel, driver, firmware or installer change **(prerelease; test candidate, no physical test yet)** | 1,413,529,600 | `3b7dddea02214001a2e1d160aa61b40cb12595af037b05bdce537549103d8cc9` | `v0.3.0-r19.4` — `reawakening-os-0.3.0-r19.4-amd64.iso` | none (release is the copy) |
 | 0.2.0 "Focus" | 810,549,248 | `777b498360dc218e02a88a4622fbc10ce1094d579d9c51c14dd48f77814db003` | `v0.2.0` — `refurbished-linux-0.2.0-amd64.iso` | none |
 | 0.3.0 "First Desktop" | 810,549,248 | `b933349293d72034c86288f4c4a40b3ac086b1ee18fc95307befb4878fe00bff` | `v0.3.0` — `refurbished-linux-0.3.0-amd64.iso` | none |
 | 0.3.0-r2 UEFI boot fix | 810,549,248 | `676c08c9532e75881a4119b0e5868c2b2fa0a15772030b7f5b575cff5eb06d27` | `v0.3.0-r2` — `refurbished-linux-0.3.0-r2-amd64.iso` | none |

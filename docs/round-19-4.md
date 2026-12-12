@@ -1,7 +1,8 @@
 # Round 19.4: a picture viewer, and a scrollbar you can drag
 
-**Status: candidate for physical testing.** r19.3 is still the known-good
-release; nothing was published in this round.
+**Status: published as prerelease `v0.3.0-r19.4` (test candidate).** r19.3 is
+still published and unchanged as the known-good release; this round is a
+candidate, not a replacement, and it has not run on physical hardware.
 
 Two small usability changes only. The boot system, the kernel, the installer,
 automatic login, the taskbar, the update mechanism and the Debian base are
@@ -109,5 +110,5 @@ mouse did nothing while the wheel and the arrow keys worked.
 
 ## Rollback
 
-Do nothing: r19.3 is unchanged and still published. This round adds one local
-ISO and one development branch; neither replaces a release.
+Boot r19.3. It is unchanged and still published. r19.4 is a separate prerelease
+asset, so nothing has to be undone to go back.

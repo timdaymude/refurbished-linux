@@ -1,0 +1,34 @@
+3b7dddea02214001a2e1d160aa61b40cb12595af037b05bdce537549103d8cc9  reawakening-os-0.3.0-r19.4-amd64.iso
+
+Reawakening OS 0.3.0-r19.4 - pictures in a viewer, and a draggable launcher
+scrollbar (test candidate).
+
+r19.3, byte for byte, plus two usability changes. No kernel, driver, firmware,
+installer or boot change: the boot menus, the normal and safe-graphics entries,
+the kernel, the initrd and every file that decides how the machine starts are
+the same as r19.3.
+
+Pictures: ristretto 0.13.3 is the handler for image/jpeg, png, gif, webp, bmp,
+x-bmp and tiff. The arrow keys move through the pictures in the folder, the
+thumbnail strip shows the position, and zoom and fullscreen work. tumbler is
+installed for the strip; it is D-Bus activated and starts only while a
+thumbnail is requested. Brave keeps its own image registrations, so the file
+manager still offers "Brave Web Browser" for a picture.
+
+Launcher: the All Applications scrollbar can be dragged. The painted strip and
+the clickable strip come from one function, so they cannot disagree. A press
+grabs the thumb, or takes its middle when the press lands on the track, and the
+grid jumps there. Each pointer motion while the button is down moves the grid
+to that row, and the release ends the drag. The appearance, the card size, the
+wheel and the arrow keys are unchanged.
+
+Verified in QEMU only: a picture opened from the file manager shows the folder
+and its strip, the arrow keys change the picture, zoom and fullscreen work, and
+the file manager's menu still offers Brave; the scrollbar drags both ways and
+the arrow keys still walk the grid afterwards. Not verified: physical hardware,
+and the mouse wheel in the VM (its code path is unchanged).
+
+No in-place upgrade: the installer erases the chosen disk. Back up first.
+r19.3 stays published for rollback.
+
+See docs/round-19-4.md.

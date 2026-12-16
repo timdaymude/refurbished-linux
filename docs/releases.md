@@ -284,6 +284,17 @@ applies to new images only.
   the same value as `releases/0.3.0-r19.4-pictures.sha256`. The bytes were not
   re-downloaded. Uploaded with the toolbox `gh` client, which reported
   "Successfully uploaded 2 assets to v0.3.0-r19.4".
+- **r19.6**: the uploaded asset's size (1,413,529,600 bytes) matches the local
+  file, and GitHub's own digest for the asset is
+  `sha256:eb9b50328a7b30171f044cae68143e5edf31caa935a486da2292c6b514052ba0`, the
+  same value as `releases/0.3.0-r19.6-flatpak-files.sha256`. The bytes were not
+  re-downloaded; a HEAD request to the release download URL answered HTTP 200
+  with content-length 1,413,529,600. The `.sha256` checksum asset is 103 bytes,
+  digest `sha256:47779be33631cfe524f9c75f0fb51d6a73e689cefbeba361b1e10c59528f313e`,
+  the local file's hash. Uploaded with the toolbox `gh` client (exit 0); the
+  release API shows both assets in state `uploaded`, the release as a
+  prerelease (draft false), and `/releases/latest` still returns `v0.3.0-r5`;
+  r19.5's assets are unchanged.
 - **r19.5**: the uploaded asset's size (1,413,529,600 bytes) matches the local
   file, and GitHub's own digest for the asset is
   `sha256:fcf58991283030732eb078f5be551c18d130d699d37b9babb0f032d9e8ab6611`,

@@ -1,0 +1,13 @@
+# Reawakening OS graphical sign-in screen.
+#
+# Only used when Settings -> Sign in turns automatic sign-in off. greetd then
+# becomes the display manager and runs gtkgreet inside cage on tty1. gtkgreet
+# asks for the account name and password and starts the normal desktop session.
+[terminal]
+vt = 1
+
+[default_session]
+# WLR_RENDERER_ALLOW_SOFTWARE keeps the greeter usable on machines with no
+# hardware GL driver (virtual machines and very old integrated graphics).
+command = "env WLR_RENDERER_ALLOW_SOFTWARE=1 GTK_THEME=Adwaita:dark /usr/bin/cage -s -- /usr/bin/gtkgreet -l -c /usr/bin/refurb-session -s /etc/greetd/gtkgreet.css"
+user = "_greetd"

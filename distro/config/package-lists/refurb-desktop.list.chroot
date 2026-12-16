@@ -72,3 +72,10 @@ mesa-va-drivers
 intel-media-va-driver
 gnome-themes-extra
 adwaita-icon-theme
+# Sign-in screen (optional): used only after Settings -> Sign in turns automatic
+# sign-in off. While automatic sign-in is on (the default), none of this runs.
+# All three are Debian 13 main packages and total about 1.5 MB installed;
+# cage reuses the wlroots libraries labwc already needs.
+greetd
+gtkgreet
+cage

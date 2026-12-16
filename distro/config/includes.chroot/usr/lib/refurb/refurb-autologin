@@ -1,0 +1,123 @@
+#!/bin/sh
+# refurb-autologin - automatic sign-in control for Settings -> Sign in.
+#
+# Automatic sign-in is the default. On the live USB it is fixed: the live
+# account has no password and the medium must keep starting at the desktop, so
+# this script never changes it there.
+#
+# On an installed system:
+#   state    key=value lines for the Settings page (no root needed)
+#   disable  (run through pkexec) turns automatic sign-in off and enables the
+#            graphical sign-in screen (greetd + cage + gtkgreet) on tty1
+#   enable   (run through pkexec) removes the sign-in screen again and gives
+#            tty1 back to the autologin desktop
+#
+# The default boot path is untouched while automatic sign-in stays on: getty on
+# tty1 runs /usr/lib/refurb/tty1-autologin and the desktop starts directly.
+set -u
+
+MARK=/etc/refurb/autologin-off
+GETTY_LINK=/etc/systemd/system/getty.target.wants/getty@tty1.service
+GETTY_UNIT=/usr/lib/systemd/system/getty@.service
+GREETD_UNIT=/usr/lib/systemd/system/greetd.service
+DM_LINK=/etc/systemd/system/display-manager.service
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+is_live() {
+    [ -d /run/live ] || [ -d /lib/live/mount ] || [ -f /etc/live/config.conf ]
+}
+
+desktop_user() {
+    if [ -n "${PKEXEC_UID:-}" ] && have getent; then
+        getent passwd "$PKEXEC_UID" 2>/dev/null | cut -d: -f1
+        return
+    fi
+    if [ -n "${SUDO_USER:-}" ]; then
+        printf '%s\n' "$SUDO_USER"
+        return
+    fi
+    for uid in $(awk -F: '$3 >= 1000 && $3 < 60000 {print $3}' /etc/passwd 2>/dev/null | sort -n); do
+        entry=$(getent passwd "$uid" 2>/dev/null || true)
+        [ -n "$entry" ] || continue
+        shell=$(printf '%s' "$entry" | cut -d: -f7)
+        case "$shell" in */nologin|*/false|"") continue ;; esac
+        printf '%s\n' "$entry" | cut -d: -f1
+        return
+    done
+}
+
+greeter_ready() {
+    [ -x /usr/bin/cage ] && [ -x /usr/bin/gtkgreet ] && \
+        [ -x /usr/sbin/greetd ] && [ -f /etc/greetd/config.toml ]
+}
+
+show_state() {
+    user=$(desktop_user)
+    if is_live; then
+        printf 'live=yes\n'
+    else
+        printf 'live=no\n'
+    fi
+    if [ -f "$MARK" ]; then
+        printf 'enabled=no\n'
+    else
+        printf 'enabled=yes\n'
+    fi
+    printf 'user=%s\n' "${user:-}"
+    if greeter_ready; then
+        printf 'greeter=yes\n'
+    else
+        printf 'greeter=no\n'
+    fi
+}
+
+need_root() {
+    if [ "$(id -u)" != 0 ]; then
+        echo "This change needs administrator rights." >&2
+        exit 1
+    fi
+}
+
+case "${1:-}" in
+    state)
+        show_state
+        ;;
+    disable)
+        need_root
+        if is_live; then
+            echo "This is the live USB. It always signs in automatically; install Reawakening OS to change this here."
+            exit 1
+        fi
+        if ! greeter_ready; then
+            echo "The graphical sign-in screen is not available on this computer."
+            exit 1
+        fi
+        mkdir -p /etc/refurb || exit 1
+        : >"$MARK" || exit 1
+        # getty@tty1 stops being wanted; greetd becomes the display manager
+        # for graphical.target. tty2-tty6 stay ordinary recovery consoles.
+        rm -f "$GETTY_LINK" /etc/systemd/system/getty@tty1.service
+        rm -f "$DM_LINK" /etc/systemd/system/graphical.target.wants/display-manager.service \
+              /etc/systemd/system/multi-user.target.wants/display-manager.service
+        ln -sf "$GREETD_UNIT" "$DM_LINK" || exit 1
+        echo "Automatic sign-in is off. Restart the computer to see the sign-in screen for $(desktop_user)."
+        ;;
+    enable)
+        need_root
+        if is_live; then
+            echo "The live USB always signs in automatically."
+            exit 0
+        fi
+        rm -f "$MARK"
+        rm -f "$DM_LINK" /etc/systemd/system/graphical.target.wants/display-manager.service \
+              /etc/systemd/system/multi-user.target.wants/display-manager.service
+        mkdir -p "$(dirname "$GETTY_LINK")" || exit 1
+        ln -sf "$GETTY_UNIT" "$GETTY_LINK" || exit 1
+        echo "Automatic sign-in is on again. Restart the computer to start straight at the desktop."
+        ;;
+    *)
+        echo "usage: refurb-autologin state|disable|enable" >&2
+        exit 2
+        ;;
+esac

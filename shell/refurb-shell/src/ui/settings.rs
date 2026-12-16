@@ -3,6 +3,7 @@
 
 use tiny_skia::Rect;
 
+use crate::drivers;
 use crate::prefs;
 use crate::system::PowerAction;
 use crate::text::{MEDIUM, REGULAR, SEMIBOLD};
@@ -78,6 +79,9 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
 
     match cx.st.settings.section {
         Section::Updates => updates(cx, pane),
+        Section::Drivers => drivers(cx, pane),
+        Section::Gaming => gaming(cx, pane),
+        Section::SignIn => signin(cx, pane),
         Section::Remote => remote(cx, pane),
         Section::Display => display(cx, pane),
         Section::Appearance => appearance(cx, pane),
@@ -837,4 +841,593 @@ fn about(cx: &mut Ctx, pane: Rect) {
          background catalogue. Administration is available through Cockpit when \
          you open it, and through the terminal.",
     );
+}
+/// One hardware row: name, status badge and one line with the driver detail
+/// and the plain-language explanation. Returns the height it used.
+fn device_row(cx: &mut Ctx, x: f32, y: f32, w: f32, dev: &drivers::Device) -> f32 {
+    let mut line = dev.detail.clone();
+    if !dev.note.is_empty() {
+        if !line.is_empty() {
+            line.push_str(" — ");
+        }
+        line.push_str(&dev.note);
+    }
+    let shown = cx.ellip(&line, theme::T_SMALL - 1.0, REGULAR, w - 128.0);
+    cx.t(x, y, 18.0, &dev.name, theme::T_BODY, MEDIUM, theme::ink());
+    let (fg, bg) = match dev.state {
+        drivers::State::Working => (theme::accent_deep(), theme::accent_soft()),
+        drivers::State::Attention => (theme::clay(), theme::clay_soft()),
+        drivers::State::Absent => (theme::ink_faint(), theme::well()),
+    };
+    widgets::badge_right(cx, x + w, y, dev.state.label(), fg, bg);
+    cx.t(x, y + 16.0, 16.0, &shown, theme::T_SMALL - 1.0, REGULAR, theme::ink_soft());
+    36.0
+}
+
+/// A scrolling tail of an installer log, drawn in a well like the Updates log.
+fn log_box(cx: &mut Ctx, pane: Rect, y: f32, lines: &[String]) {
+    let log = render::rect(pane.x() + 20.0, y, pane.width() - 40.0, pane.bottom() - y - 16.0);
+    if log.height() < 30.0 {
+        return;
+    }
+    render::round(cx.pm, log, theme::RADIUS_SM, theme::well());
+    let visible = ((log.height() - 16.0) / 15.0).floor().max(1.0) as usize;
+    let start = lines.len().saturating_sub(visible);
+    for (i, line) in lines[start..].iter().enumerate() {
+        let text = cx.ellip(line, theme::T_SMALL - 1.0, REGULAR, log.width() - 20.0);
+        cx.t(
+            log.x() + 10.0,
+            log.y() + 8.0 + i as f32 * 15.0,
+            15.0,
+            &text,
+            theme::T_SMALL - 1.0,
+            REGULAR,
+            theme::ink_soft(),
+        );
+    }
+}
+
+/// Settings → Drivers. The scan runs when this page opens or Refresh is
+/// pressed; nothing is checked in the background. A firmware package is only
+/// installed after the confirmation card, through `refurb-drivers` and the
+/// account password.
+fn drivers(cx: &mut Ctx, pane: Rect) {
+    let st = cx.st;
+    let mut y = heading(
+        cx,
+        pane,
+        "Drivers",
+        "Hardware and drivers on this computer. Checked only when you open this page or press Refresh.",
+    );
+    widgets::button(
+        cx,
+        render::rect(pane.right() - 112.0, pane.y() + 16.0, 92.0, 28.0),
+        if st.drivers.loading { "Scanning…" } else { "Scan again" },
+        widgets::Style::Secondary,
+        Action::DriversScan,
+    );
+    let ui = &st.drivers;
+
+    // ---- confirmation card: nothing is installed until "Install now" ------
+    if let Some(index) = ui.confirm {
+        let Some(offer) = ui.report.as_ref().and_then(|r| r.offers.get(index)) else {
+            return;
+        };
+        let mut y = pane.y() + 74.0;
+        widgets::section_label(cx, pane.x() + 20.0, y, "Confirm installation");
+        y += 26.0;
+        cx.t(
+            pane.x() + 20.0,
+            y,
+            24.0,
+            &format!("Install {}?", offer.title),
+            theme::T_TITLE,
+            SEMIBOLD,
+            theme::ink(),
+        );
+        y += 30.0;
+        cx.t(
+            pane.x() + 20.0,
+            y,
+            20.0,
+            &format!("Package: {}", offer.package),
+            theme::T_BODY,
+            MEDIUM,
+            theme::accent_deep(),
+        );
+        y += 24.0;
+        let why = format!("Needed because: {}", offer.reason);
+        let why = cx.ellip(&why, theme::T_SMALL, REGULAR, pane.width() - 40.0);
+        cx.t(pane.x() + 20.0, y, 18.0, &why, theme::T_SMALL, REGULAR, theme::ink_soft());
+        y += 26.0;
+        paragraph(
+            cx,
+            pane,
+            &mut y,
+            &format!(
+                "This installs the Debian 13 firmware package “{}” from Debian's official repository. It needs the internet and your account password. Nothing else is installed and no other setting is changed.",
+                offer.package
+            ),
+        );
+        y += 8.0;
+        paragraph(
+            cx,
+            pane,
+            &mut y,
+            "Firmware is loaded when the kernel driver starts, so a restart is needed before it can help.",
+        );
+        y += 16.0;
+        widgets::button(
+            cx,
+            render::rect(pane.x() + 20.0, y, 132.0, 34.0),
+            "Install now",
+            widgets::Style::Primary,
+            Action::DriverInstall,
+        );
+        widgets::button(
+            cx,
+            render::rect(pane.x() + 162.0, y, 96.0, 34.0),
+            "Cancel",
+            widgets::Style::Secondary,
+            Action::DriverCancel,
+        );
+        return;
+    }
+
+    if ui.installing {
+        widgets::section_label(cx, pane.x() + 20.0, y, "Installing");
+        y += 20.0;
+        cx.t(
+            pane.x() + 20.0,
+            y,
+            18.0,
+            "Your password may be asked for in a separate dialog. Nothing changes until it is accepted.",
+            theme::T_SMALL,
+            REGULAR,
+            theme::ink_soft(),
+        );
+        y += 24.0;
+        log_box(cx, pane, y, &ui.log);
+        return;
+    }
+
+    let Some(report) = ui.report.as_ref() else {
+        cx.t(
+            pane.x() + 20.0,
+            y,
+            22.0,
+            "Scanning hardware…",
+            theme::T_BODY,
+            REGULAR,
+            theme::ink_soft(),
+        );
+        return;
+    };
+    if ui.loading {
+        cx.t(
+            pane.x() + 20.0,
+            y,
+            16.0,
+            "Scanning hardware…",
+            theme::T_SMALL,
+            REGULAR,
+            theme::ink_faint(),
+        );
+        y += 20.0;
+    }
+
+    widgets::section_label(cx, pane.x() + 20.0, y, "Graphics");
+    y += 17.0;
+    for dev in &report.graphics {
+        y += device_row(cx, pane.x() + 20.0, y, pane.width() - 40.0, dev);
+    }
+    let accel = cx.ellip(
+        &format!("Graphics acceleration: {}", report.acceleration),
+        theme::T_SMALL - 1.0,
+        REGULAR,
+        pane.width() - 40.0,
+    );
+    cx.t(pane.x() + 20.0, y, 15.0, &accel, theme::T_SMALL - 1.0, REGULAR, theme::ink_soft());
+    y += 15.0;
+    let vulkan_text = if report.vulkan.is_empty() {
+        "not installed (Mesa Vulkan drivers are not installed)".to_string()
+    } else {
+        report.vulkan.join(", ")
+    };
+    let vulkan = cx.ellip(
+        &format!("Vulkan drivers: {vulkan_text}"),
+        theme::T_SMALL - 1.0,
+        REGULAR,
+        pane.width() - 40.0,
+    );
+    cx.t(pane.x() + 20.0, y, 15.0, &vulkan, theme::T_SMALL - 1.0, REGULAR, theme::ink_soft());
+    y += 18.0;
+
+    for (title, list) in [
+        ("Wi-Fi", &report.wifi),
+        ("Bluetooth", &report.bluetooth),
+        ("Audio", &report.audio),
+    ] {
+        if y > pane.bottom() - 96.0 {
+            break;
+        }
+        widgets::section_label(cx, pane.x() + 20.0, y, title);
+        y += 17.0;
+        for dev in list.iter() {
+            y += device_row(cx, pane.x() + 20.0, y, pane.width() - 40.0, dev);
+        }
+    }
+
+    if y < pane.bottom() - 60.0 {
+        widgets::section_label(cx, pane.x() + 20.0, y, "Missing firmware or drivers");
+        y += 17.0;
+        if report.issues() == 0 {
+            cx.t(
+                pane.x() + 20.0,
+                y,
+                16.0,
+                "No missing drivers or firmware were detected.",
+                theme::T_SMALL,
+                MEDIUM,
+                theme::accent_deep(),
+            );
+        } else {
+            let installable = report.offers.iter().filter(|o| !o.installed && o.available).count();
+            if installable == 0 {
+                let line = if report.offers.iter().any(|o| o.installed) {
+                    "The matching firmware package is already installed. Debian 13's kernel may not support this device yet."
+                } else {
+                    "No Debian 13 firmware package matches this device. Its driver may not be in Debian's kernel."
+                };
+                let shown = cx.ellip(line, theme::T_SMALL - 1.0, REGULAR, pane.width() - 40.0);
+                cx.t(pane.x() + 20.0, y, 16.0, &shown, theme::T_SMALL - 1.0, REGULAR, theme::ink_soft());
+            } else {
+                for (i, offer) in report.offers.iter().enumerate() {
+                    if y > pane.bottom() - 36.0 {
+                        break;
+                    }
+                    if offer.installed && !report.offers.iter().any(|o| !o.installed && o.available) {
+                        continue;
+                    }
+                    let line = format!("{} · {}", offer.package, offer.reason);
+                    let shown = cx.ellip(&line, theme::T_SMALL - 1.0, REGULAR, pane.width() - 190.0);
+                    cx.t(pane.x() + 20.0, y, 17.0, &offer.title, theme::T_SMALL, MEDIUM, theme::ink());
+                    cx.t(pane.x() + 20.0, y + 15.0, 15.0, &shown, theme::T_SMALL - 1.0, REGULAR, theme::ink_soft());
+                    if offer.installed {
+                        widgets::badge_right(cx, pane.right() - 20.0, y + 1.0, "Installed", theme::ink_soft(), theme::well());
+                    } else if offer.available {
+                        widgets::button(
+                            cx,
+                            render::rect(pane.right() - 132.0, y - 2.0, 112.0, 26.0),
+                            "Install…",
+                            widgets::Style::Primary,
+                            Action::DriverPrepare(i),
+                        );
+                    } else {
+                        widgets::badge_right(cx, pane.right() - 20.0, y + 1.0, "Not available", theme::ink_faint(), theme::well());
+                    }
+                    y += 34.0;
+                }
+            }
+        }
+    }
+
+    if !ui.note.is_empty() {
+        let color = if ui.reboot { theme::clay() } else { theme::accent_deep() };
+        let note_y = pane.bottom() - 20.0 - (ui.note.len() as f32 - 1.0) * 16.0;
+        for (i, line) in ui.note.iter().enumerate() {
+            let shown = cx.ellip(line, theme::T_SMALL, MEDIUM, pane.width() - 40.0);
+            cx.t(pane.x() + 20.0, note_y + i as f32 * 16.0, 16.0, &shown, theme::T_SMALL, MEDIUM, color);
+        }
+    }
+}
+
+/// Settings → Gaming ("Prepare My Computer for Gaming"). Reuses the Driver
+/// Manager's graphics facts, and installs only ticked components after the
+/// confirmation card, through `reawakening-gaming`.
+fn gaming(cx: &mut Ctx, pane: Rect) {
+    let st = cx.st;
+    let mut y = heading(
+        cx,
+        pane,
+        "Gaming",
+        "Optional setup. Nothing here is installed unless you choose it.",
+    );
+    widgets::button(
+        cx,
+        render::rect(pane.right() - 112.0, pane.y() + 16.0, 92.0, 28.0),
+        if st.gaming.loading { "Checking…" } else { "Check again" },
+        widgets::Style::Secondary,
+        Action::GamingRefresh,
+    );
+    let ui = &st.gaming;
+
+    if ui.installing {
+        widgets::section_label(cx, pane.x() + 20.0, y, "Installing");
+        y += 20.0;
+        cx.t(
+            pane.x() + 20.0,
+            y,
+            18.0,
+            "Your password may be asked for in a separate dialog. Large downloads take time.",
+            theme::T_SMALL,
+            REGULAR,
+            theme::ink_soft(),
+        );
+        y += 24.0;
+        log_box(cx, pane, y, &ui.log);
+        return;
+    }
+
+    if ui.confirm {
+        let Some(report) = ui.report.as_ref() else {
+            return;
+        };
+        let names: Vec<&str> = report
+            .components
+            .iter()
+            .filter(|c| c.available && !c.installed && ui.selected.iter().any(|s| s == c.id))
+            .map(|c| c.name)
+            .collect();
+        widgets::section_label(cx, pane.x() + 20.0, y, "Confirm installation");
+        y += 24.0;
+        cx.t(
+            pane.x() + 20.0,
+            y,
+            24.0,
+            "Install the selected components?",
+            theme::T_TITLE,
+            SEMIBOLD,
+            theme::ink(),
+        );
+        y += 28.0;
+        for name in &names {
+            cx.t(
+                pane.x() + 28.0,
+                y,
+                19.0,
+                &format!("• {name}"),
+                theme::T_BODY,
+                MEDIUM,
+                theme::ink(),
+            );
+            y += 19.0;
+        }
+        y += 10.0;
+        paragraph(
+            cx,
+            pane,
+            &mut y,
+            "They come from Debian 13's official repositories and from Flathub. Installing needs the internet and your account password. Steam and the other components are large downloads. Nothing else is installed, and you can remove any of them later with the Software store.",
+        );
+        let by = (y + 14.0).min(pane.bottom() - 46.0);
+        widgets::button(
+            cx,
+            render::rect(pane.x() + 20.0, by, 132.0, 34.0),
+            "Install now",
+            widgets::Style::Primary,
+            Action::GamingInstall,
+        );
+        widgets::button(
+            cx,
+            render::rect(pane.x() + 162.0, by, 96.0, 34.0),
+            "Cancel",
+            widgets::Style::Secondary,
+            Action::GamingCancel,
+        );
+        return;
+    }
+
+    let Some(report) = ui.report.as_ref() else {
+        cx.t(
+            pane.x() + 20.0,
+            y,
+            22.0,
+            "Checking this computer for gaming…",
+            theme::T_BODY,
+            REGULAR,
+            theme::ink_soft(),
+        );
+        return;
+    };
+    if ui.loading {
+        cx.t(
+            pane.x() + 20.0,
+            y,
+            16.0,
+            "Checking this computer…",
+            theme::T_SMALL,
+            REGULAR,
+            theme::ink_faint(),
+        );
+        y += 18.0;
+    }
+    for note in &report.notes {
+        let warn = note.contains("No hardware")
+            || note.contains("not installed")
+            || note.contains("not enabled");
+        let shown = cx.ellip(note, theme::T_SMALL - 1.0, REGULAR, pane.width() - 40.0);
+        cx.t(
+            pane.x() + 20.0,
+            y,
+            17.0,
+            &shown,
+            theme::T_SMALL - 1.0,
+            REGULAR,
+            if warn { theme::clay() } else { theme::ink_soft() },
+        );
+        y += 17.0;
+    }
+    y += 6.0;
+    for (i, comp) in report.components.iter().enumerate() {
+        let row = render::rect(pane.x() + 20.0, y, pane.width() - 40.0, 31.0);
+        let ticked = ui.selected.iter().any(|s| s == comp.id);
+        let enabled = !comp.installed && comp.available && !ui.loading;
+        widgets::checkbox(cx, row, ticked, comp.name, Action::GamingPick(i), enabled);
+        let detail_x = row.x() + 200.0;
+        let text = if comp.installed || comp.available {
+            comp.detail.to_string()
+        } else {
+            comp.note.clone()
+        };
+        let avail_w = (row.right() - 92.0 - detail_x).max(120.0);
+        let shown = cx.ellip(&text, theme::T_SMALL - 1.0, REGULAR, avail_w);
+        cx.t(
+            detail_x,
+            y,
+            31.0,
+            &shown,
+            theme::T_SMALL - 1.0,
+            REGULAR,
+            theme::ink_faint(),
+        );
+        if comp.installed {
+            widgets::badge_right(cx, row.right() - 2.0, y + 7.0, "Installed", theme::ink_soft(), theme::well());
+        } else if !comp.available {
+            widgets::badge_right(cx, row.right() - 2.0, y + 7.0, "Not available", theme::clay(), theme::clay_soft());
+        } else {
+            widgets::badge_right(cx, row.right() - 2.0, y + 7.0, comp.source, theme::accent_deep(), theme::accent_soft());
+        }
+        y += 31.0;
+    }
+    y += 5.0;
+    let count = ui.selected.len();
+    let label = if count == 0 {
+        "Select components above".to_string()
+    } else {
+        format!("Install selected ({count})…")
+    };
+    if y < pane.bottom() - 36.0 {
+        widgets::button(
+            cx,
+            render::rect(pane.x() + 20.0, y, 190.0, 32.0),
+            &label,
+            if count == 0 { widgets::Style::Secondary } else { widgets::Style::Primary },
+            if count == 0 { Action::Nothing } else { Action::GamingPrepare },
+        );
+    }
+    if !ui.note.is_empty() {
+        let shown = cx.ellip(&ui.note.join(" "), theme::T_SMALL, MEDIUM, pane.width() - 40.0);
+        cx.t(
+            pane.x() + 20.0,
+            pane.bottom() - 22.0,
+            16.0,
+            &shown,
+            theme::T_SMALL,
+            MEDIUM,
+            theme::accent_deep(),
+        );
+    }
+}
+
+/// Settings → Sign in. One checkbox. Turning automatic sign-in off asks for the
+/// account password through pkexec; a cancelled dialog or wrong password
+/// leaves it on. The live USB always signs in automatically.
+fn signin(cx: &mut Ctx, pane: Rect) {
+    let st = cx.st;
+    let mut y = heading(cx, pane, "Sign in", "How this computer starts your desktop.");
+    let ui = &st.autologin;
+    if !ui.loaded {
+        cx.t(
+            pane.x() + 20.0,
+            y,
+            22.0,
+            "Reading the sign-in setting…",
+            theme::T_BODY,
+            REGULAR,
+            theme::ink_soft(),
+        );
+        return;
+    }
+    let card = render::rect(pane.x() + 20.0, y, pane.width() - 40.0, 78.0);
+    render::round(cx.pm, card, theme::RADIUS_SM, theme::well());
+    cx.t(card.x() + 14.0, card.y() + 10.0, 20.0, "Account", theme::T_SMALL, REGULAR, theme::ink_faint());
+    let user = if ui.user.is_empty() {
+        "your account".to_string()
+    } else {
+        ui.user.clone()
+    };
+    cx.t(card.x() + 120.0, card.y() + 10.0, 20.0, &user, theme::T_BODY, MEDIUM, theme::ink());
+    cx.t(card.x() + 14.0, card.y() + 38.0, 20.0, "Automatic sign-in", theme::T_SMALL, REGULAR, theme::ink_faint());
+    let (state_text, state_tone) = if ui.enabled {
+        ("On (default)", theme::accent_deep())
+    } else {
+        ("Off — sign-in screen at start", theme::clay())
+    };
+    cx.t(card.x() + 158.0, card.y() + 38.0, 20.0, state_text, theme::T_BODY, MEDIUM, state_tone);
+    y = card.bottom() + 16.0;
+
+    let label = if ui.live {
+        "Sign in automatically when the computer starts (live USB: always on)"
+    } else {
+        "Sign in automatically when the computer starts"
+    };
+    let can_toggle = !ui.live && !ui.busy && (!ui.enabled || ui.greeter);
+    let row = render::rect(pane.x() + 20.0, y, pane.width() - 40.0, 34.0);
+    widgets::checkbox(cx, row, ui.enabled, label, Action::AutoLoginToggle, can_toggle);
+    y += 46.0;
+
+    if ui.busy {
+        cx.t(
+            pane.x() + 20.0,
+            y,
+            18.0,
+            "Asking for your password…",
+            theme::T_SMALL,
+            REGULAR,
+            theme::ink_soft(),
+        );
+        y += 22.0;
+    }
+    if ui.live {
+        paragraph(
+            cx,
+            pane,
+            &mut y,
+            "This is the live USB. It always signs in automatically; this setting becomes available after Reawakening OS is installed.",
+        );
+        y += 8.0;
+    } else if !ui.enabled {
+        paragraph(
+            cx,
+            pane,
+            &mut y,
+            "Automatic sign-in is off. At the next start the computer shows the sign-in screen; type your account name and password there to reach the desktop. Tick the box again to turn automatic sign-in back on.",
+        );
+        y += 8.0;
+    } else if !ui.greeter {
+        paragraph(
+            cx,
+            pane,
+            &mut y,
+            "The graphical sign-in screen is not available on this image, so automatic sign-in stays on. Install Reawakening OS to change it here.",
+        );
+        y += 8.0;
+    }
+    paragraph(
+        cx,
+        pane,
+        &mut y,
+        "Turning automatic sign-in off asks for your account password in a separate dialog. If the password is wrong or the dialog is cancelled, automatic sign-in stays on. Turning it back on asks for the password too, because it changes how the computer starts.",
+    );
+    y += 8.0;
+    paragraph(
+        cx,
+        pane,
+        &mut y,
+        "This is the only preference here that asks for a password. Wallpapers, themes, display, keyboard, sound and the other personal settings stay password-free, and the Software store works as before.",
+    );
+    if !ui.note.is_empty() {
+        y += 8.0;
+        for line in &ui.note {
+            let color = if line.contains("off") || line.contains("on again") {
+                theme::accent_deep()
+            } else {
+                theme::clay()
+            };
+            let shown = cx.ellip(line, theme::T_SMALL, MEDIUM, pane.width() - 40.0);
+            cx.t(pane.x() + 20.0, y, 16.0, &shown, theme::T_SMALL, MEDIUM, color);
+            y += 17.0;
+        }
+    }
 }

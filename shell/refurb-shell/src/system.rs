@@ -1342,6 +1342,77 @@ pub fn set_cockpit_remote(enabled: bool) -> Result<(), String> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// automatic sign-in (Settings → Sign in)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Default)]
+pub struct AutoLoginState {
+    /// The live USB never changes automatic sign-in.
+    pub live: bool,
+    pub enabled: bool,
+    /// The desktop account automatic sign-in signs in as.
+    pub user: String,
+    /// Whether the graphical sign-in screen (greetd + cage + gtkgreet) exists.
+    pub greeter: bool,
+}
+
+/// Read what `refurb-autologin state` reports. Needs no root.
+pub fn autologin_state() -> Result<AutoLoginState, String> {
+    let out = run("/usr/lib/refurb/refurb-autologin", &["state"])
+        .ok_or_else(|| "The sign-in helper could not report its state.".to_string())?;
+    let mut state = AutoLoginState {
+        enabled: true,
+        ..AutoLoginState::default()
+    };
+    for line in out.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        match key {
+            "live" => state.live = value == "yes",
+            "enabled" => state.enabled = value == "yes",
+            "user" => state.user = value.to_string(),
+            "greeter" => state.greeter = value == "yes",
+            _ => {}
+        }
+    }
+    Ok(state)
+}
+
+/// Turn automatic sign-in off or on. The helper runs through pkexec, so polkit
+/// asks for the account password before anything changes; a wrong password, a
+/// cancelled dialog or a refusal leaves the setting exactly as it was.
+pub fn set_autologin(enable: bool) -> Result<String, String> {
+    let action = if enable { "enable" } else { "disable" };
+    let out = Command::new("pkexec")
+        .args(["/usr/lib/refurb/refurb-autologin", action])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("Could not ask for a password: {e}"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if out.status.success() {
+        return Ok(stdout
+            .lines()
+            .last()
+            .unwrap_or("Automatic sign-in changed.")
+            .to_string());
+    }
+    let text = if !stderr.is_empty() { stderr } else { stdout };
+    match out.status.code() {
+        Some(126) => Err(
+            "The password dialog was cancelled. Automatic sign-in was not changed.".to_string(),
+        ),
+        Some(127) => Err(
+            "The password was not accepted or permission was refused. Automatic sign-in was not changed."
+                .to_string(),
+        ),
+        _ if !text.is_empty() => Err(text.lines().last().unwrap_or("").to_string()),
+        _ => Err("The change was not made. Automatic sign-in was not changed.".to_string()),
+    }
+}
+
 /// Put a short string on the Wayland clipboard. wl-copy forks and returns, so
 /// this does not hold the panel open while the selection is owned.
 pub fn copy_text(text: &str) -> bool {

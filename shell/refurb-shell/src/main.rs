@@ -7,6 +7,8 @@
 mod apps;
 mod desktop;
 mod displays;
+mod drivers;
+mod gaming;
 mod icons;
 mod keys;
 mod prefs;

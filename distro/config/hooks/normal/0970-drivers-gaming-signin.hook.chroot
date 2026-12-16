@@ -1,0 +1,36 @@
+#!/bin/sh
+# Round 19.5: helpers for Settings -> Drivers, Gaming and Sign in, and the
+# optional graphical sign-in screen (greetd + cage + gtkgreet).
+#
+# The sign-in screen is installed but NOT enabled: the default boot path is
+# still getty@tty1's autologin straight into the desktop. Settings -> Sign in
+# switches between the two, and the live USB never switches.
+set -e
+
+for program in /usr/lib/refurb/refurb-drivers \
+               /usr/lib/refurb/reawakening-gaming \
+               /usr/lib/refurb/refurb-autologin; do
+    [ -f "$program" ] && chmod 0755 "$program"
+done
+ln -sf /usr/lib/refurb/refurb-drivers /usr/local/bin/refurb-drivers
+ln -sf /usr/lib/refurb/reawakening-gaming /usr/local/bin/reawakening-gaming
+ln -sf /usr/lib/refurb/refurb-autologin /usr/local/bin/refurb-autologin
+mkdir -p /etc/refurb
+
+# greetd's package enables display-manager.service when installed. Take that
+# back out of the image: automatic sign-in stays the default, and tty1 keeps
+# its getty.autologin.
+rm -f /etc/systemd/system/display-manager.service \
+      /etc/systemd/system/graphical.target.wants/display-manager.service \
+      /etc/systemd/system/multi-user.target.wants/display-manager.service
+mkdir -p /etc/systemd/system/getty.target.wants
+ln -sf /usr/lib/systemd/system/getty@.service \
+       /etc/systemd/system/getty.target.wants/getty@tty1.service
+
+# The greeter runs as _greetd; it needs the display, input and render devices
+# to show the sign-in screen.
+for group in video render input; do
+    if getent group "$group" >/dev/null 2>&1; then
+        usermod -aG "$group" _greetd 2>/dev/null || true
+    fi
+done

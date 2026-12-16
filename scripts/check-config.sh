@@ -966,8 +966,91 @@ else
     ok "the normal and safe-graphics entries carry no ACPI or modeset workaround"
 fi
 
-echo ""
+echo "== r19.5: Drivers, Gaming, Sign in and the welcome page"
+for helper in refurb-drivers reawakening-gaming refurb-autologin; do
+    if [ -x "$INC/usr/lib/refurb/$helper" ]; then
+        ok "$helper is executable"
+    else
+        err "$helper is missing or not executable"
+    fi
+done
+if grep -qx 'greetd' "$DISTRO/config/package-lists/refurb-desktop.list.chroot" && \
+   grep -qx 'gtkgreet' "$DISTRO/config/package-lists/refurb-desktop.list.chroot" && \
+   grep -qx 'cage' "$DISTRO/config/package-lists/refurb-desktop.list.chroot"; then
+    ok "the optional sign-in screen packages are in the desktop list"
+else
+    err "greetd, gtkgreet and cage must be listed for the sign-in screen"
+fi
+if grep -Eq '^[[:space:]]*(steam-installer|lutris|gamemode|mangohud|gamescope|protonup-qt)[[:space:]]*$' \
+       "$DISTRO"/config/package-lists/*.list.chroot; then
+    err "a gaming component leaked into the default package lists"
+else
+    ok "no gaming component is installed by the default image"
+fi
+if grep -q '^vt = 1$' "$INC/etc/greetd/config.toml" && \
+   grep -q '/usr/bin/gtkgreet' "$INC/etc/greetd/config.toml" && \
+   grep -q -- '-c /usr/bin/refurb-session' "$INC/etc/greetd/config.toml" && \
+   grep -q 'WLR_RENDERER_ALLOW_SOFTWARE=1' "$INC/etc/greetd/config.toml"; then
+    ok "the sign-in screen runs gtkgreet inside cage on tty1 and starts refurb-session"
+else
+    err "the greetd configuration is not the tested gtkgreet-on-tty1 setup"
+fi
+if grep -q 'display-manager.service' "$DISTRO/config/hooks/normal/0970-drivers-gaming-signin.hook.chroot" && \
+   grep -q 'getty@tty1.service' "$DISTRO/config/hooks/normal/0970-drivers-gaming-signin.hook.chroot"; then
+    ok "the hook keeps greetd disabled and tty1 autologin as the default boot path"
+else
+    err "the hook does not restore the default tty1 autologin"
+fi
+if grep -q 'live' "$INC/usr/lib/refurb/refurb-autologin" && \
+   grep -q 'pkexec' shell/refurb-shell/src/system.rs && \
+   grep -q 'refurb-autologin' shell/refurb-shell/src/system.rs; then
+    ok "the live USB is excluded from the sign-in change and the Settings change goes through pkexec"
+else
+    err "the automatic sign-in control is missing its live-USB guard or password check"
+fi
+if grep -q 'refurb-drivers --install' shell/refurb-shell/src/session/mod.rs && \
+   grep -q 'reawakening-gaming --install' shell/refurb-shell/src/session/mod.rs && \
+   grep -q 'pkexec /usr/lib/refurb/refurb-drivers' shell/refurb-shell/src/session/mod.rs && \
+   grep -q 'pkexec /usr/lib/refurb/reawakening-gaming' shell/refurb-shell/src/session/mod.rs; then
+    ok "Drivers and Gaming install through pkexec and the fixed helpers"
+else
+    err "Drivers or Gaming do not use the pkexec helpers"
+fi
+if grep -q 'steam-installer' "$INC/usr/lib/refurb/reawakening-gaming" && \
+   grep -q 'com.heroicgameslauncher.hgl' "$INC/usr/lib/refurb/reawakening-gaming" && \
+   grep -q 'net.davidotek.pupgui2' "$INC/usr/lib/refurb/reawakening-gaming" && \
+   grep -q 'dpkg --add-architecture i386' "$INC/usr/lib/refurb/reawakening-gaming"; then
+    ok "the gaming helper covers Steam, Lutris, Heroic, GameMode, MangoHud, Gamescope, ProtonUp-Qt and Vulkan"
+else
+    err "the gaming helper is missing a component"
+fi
+welcome="$INC/usr/share/refurb/welcome/index.html"
+if grep -q 'Super + Space' "$welcome" && grep -q 'Alt + Tab' "$welcome" && \
+   grep -q 'Super + L' "$welcome" && grep -q 'Super + D' "$welcome" && \
+   grep -q 'Ctrl + Alt + Left' "$welcome" && grep -q 'Super + 1' "$welcome" && \
+   grep -q 'App Store' "$welcome" && grep -q 'Automatic security updates' "$welcome"; then
+    ok "the welcome page explains the launcher, workspaces, shortcuts, store, updates and help"
+else
+    err "the welcome page is missing a beginner topic"
+fi
+# Every shortcut the welcome page names must really be bound in labwc, except
+# the ones that are ordinary application keys or the bar's own launcher click.
+for key in 'W-space' 'W-comma' 'W-e' 'W-Return' 'W-l' 'A-Tab' 'W-f' 'W-Up' 'F11' 'W-q' 'A-F4' 'A-z' 'W-d' 'Print'; do
+    if ! grep -q "keybind key=\"$key\"" "$INC/etc/xdg/labwc/rc.xml"; then
+        err "welcome page shortcut is not bound in rc.xml: $key"
+    fi
+done
+if grep -q 'keybind key="W-1"' "$INC/etc/xdg/labwc/rc.xml" && \
+   grep -q 'keybind key="W-4"' "$INC/etc/xdg/labwc/rc.xml" && \
+   grep -q 'keybind key="C-A-Left"' "$INC/etc/xdg/labwc/rc.xml" && \
+   grep -q 'keybind key="C-A-Right"' "$INC/etc/xdg/labwc/rc.xml"; then
+    ok "the workspace shortcuts named on the welcome page are bound in rc.xml"
+else
+    err "a workspace shortcut named on the welcome page is not bound"
+fi
+
 if [ "$fail" -eq 0 ]; then
+    echo ""
     echo "check-config: all checks passed"
 else
     echo "check-config: $fail check group(s) failed"

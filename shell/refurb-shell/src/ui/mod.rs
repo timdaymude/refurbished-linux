@@ -48,6 +48,9 @@ pub enum WindowKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Updates,
+    Drivers,
+    Gaming,
+    SignIn,
     Remote,
     Display,
     Appearance,
@@ -58,8 +61,11 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 8] = [
+    pub const ALL: [Section; 11] = [
         Section::Updates,
+        Section::Drivers,
+        Section::Gaming,
+        Section::SignIn,
         Section::Remote,
         Section::Display,
         Section::Appearance,
@@ -72,6 +78,9 @@ impl Section {
     pub fn label(self) -> &'static str {
         match self {
             Section::Updates => "Updates",
+            Section::Drivers => "Drivers",
+            Section::Gaming => "Gaming",
+            Section::SignIn => "Sign in",
             Section::Remote => "Remote",
             Section::Display => "Display",
             Section::Appearance => "Appearance",
@@ -85,6 +94,9 @@ impl Section {
     pub fn glyph(self) -> icons::Glyph {
         match self {
             Section::Updates => icons::Glyph::Refresh,
+            Section::Drivers => icons::Glyph::Gear,
+            Section::Gaming => icons::Glyph::Play,
+            Section::SignIn => icons::Glyph::Lock,
             Section::Remote => icons::Glyph::Globe,
             Section::Display => icons::Glyph::Display,
             Section::Appearance => icons::Glyph::Moon,
@@ -255,6 +267,26 @@ pub enum Action {
     SuperKey(prefs::SuperKey),
     /// Turn automatic Debian security updates on or off.
     SecurityAutoToggle,
+    /// Scan this computer's hardware and drivers again (Settings → Drivers).
+    DriversScan,
+    /// Ask to install one of the offered firmware packages (its index).
+    DriverPrepare(usize),
+    /// Install the firmware package the confirmation card is showing.
+    DriverInstall,
+    /// Close the installation card without installing anything.
+    DriverCancel,
+    /// Scan the gaming components and graphics facts again.
+    GamingRefresh,
+    /// Tick or untick one component on the Gaming page.
+    GamingPick(usize),
+    /// Show the confirmation card for the ticked components.
+    GamingPrepare,
+    /// Install the ticked components, as listed on the confirmation card.
+    GamingInstall,
+    /// Close the gaming confirmation card.
+    GamingCancel,
+    /// Turn automatic sign-in off (asks for the password) or back on.
+    AutoLoginToggle,
     /// Select one display's row in Settings → Display.
     DisplaySelect(usize),
     /// Switch one display on or off (staged, then applied).
@@ -389,6 +421,42 @@ pub struct RemoteUi {
     pub busy: bool,
 }
 
+/// Settings → Drivers: the last scan and the installation card.
+#[derive(Clone, Debug, Default)]
+pub struct DriversUi {
+    pub loading: bool,
+    pub report: Option<crate::drivers::Report>,
+    pub confirm: Option<usize>,
+    pub installing: bool,
+    pub log: Vec<String>,
+    pub note: Vec<String>,
+    pub reboot: bool,
+}
+
+/// Settings → Gaming: the scan, the ticked components and the installation card.
+#[derive(Clone, Debug, Default)]
+pub struct GamingUi {
+    pub loading: bool,
+    pub report: Option<crate::gaming::Report>,
+    pub selected: Vec<String>,
+    pub confirm: bool,
+    pub installing: bool,
+    pub log: Vec<String>,
+    pub note: Vec<String>,
+}
+
+/// Settings → Sign in: whether automatic sign-in is on and who it signs in.
+#[derive(Clone, Debug, Default)]
+pub struct AutoLoginUi {
+    pub loaded: bool,
+    pub live: bool,
+    pub enabled: bool,
+    pub user: String,
+    pub greeter: bool,
+    pub busy: bool,
+    pub note: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SettingsUi {
     pub section: Section,
@@ -468,6 +536,9 @@ pub struct State {
     pub wifi: WifiUi,
     pub bt: BtUi,
     pub settings: SettingsUi,
+    pub drivers: DriversUi,
+    pub gaming: GamingUi,
+    pub autologin: AutoLoginUi,
     pub remote: RemoteUi,
     pub display: DisplayUi,
     pub clock: String,
@@ -521,6 +592,9 @@ impl Default for State {
             wifi: WifiUi::default(),
             bt: BtUi::default(),
             settings: SettingsUi::default(),
+            drivers: DriversUi::default(),
+            gaming: GamingUi::default(),
+            autologin: AutoLoginUi::default(),
             remote: RemoteUi::default(),
             display: DisplayUi::default(),
             clock: "--:--".into(),
@@ -1160,5 +1234,97 @@ mod tests {
             let painted = pm.pixels().iter().filter(|p| p.alpha() > 0).count();
             assert!(painted > 1000, "{surface:?} rendered almost nothing");
         }
+    }
+
+    #[test]
+    fn the_new_pages_confirm_ask_first_and_sign_in_is_locked_on_the_live_usb() {
+        let mut app = App::new();
+        // Drivers: an offered firmware package has an Install button, and the
+        // real install only exists inside the confirmation card.
+        app.st.settings.section = Section::Drivers;
+        app.st.drivers.report = Some(crate::drivers::Report {
+            graphics: vec![],
+            wifi: vec![crate::drivers::Device {
+                name: "Intel Wi-Fi 6".into(),
+                detail: "8086:2723".into(),
+                state: crate::drivers::State::Attention,
+                note: "No driver is loaded.".into(),
+            }],
+            bluetooth: vec![],
+            audio: vec![],
+            acceleration: "software rendering".into(),
+            vulkan: vec![],
+            offers: vec![crate::drivers::Offer {
+                package: "firmware-iwlwifi".into(),
+                title: "Intel Wi-Fi firmware".into(),
+                reason: "Wi-Fi has no driver".into(),
+                installed: false,
+                available: true,
+            }],
+        });
+        let (_, hits) = app.render(Surface::Settings, 960, 620);
+        assert!(
+            hits.iter().any(|(_, a)| matches!(a, Action::DriverPrepare(0))),
+            "the page offers the matching package"
+        );
+        assert!(
+            !hits.iter().any(|(_, a)| matches!(a, Action::DriverInstall)),
+            "nothing installs before the confirmation card is shown"
+        );
+        app.st.drivers.confirm = Some(0);
+        let (_, hits) = app.render(Surface::Settings, 960, 620);
+        assert!(hits.iter().any(|(_, a)| matches!(a, Action::DriverInstall)));
+        assert!(hits.iter().any(|(_, a)| matches!(a, Action::DriverCancel)));
+
+        // Gaming: nothing is ticked by default, the install button only opens
+        // the confirmation card, and the card names the selected component.
+        app.st.settings.section = Section::Gaming;
+        app.st.gaming.report = Some(crate::gaming::Report {
+            components: vec![crate::gaming::Component {
+                id: "gamemode",
+                name: "GameMode",
+                detail: "Tunes the CPU governor for games".into(),
+                source: "Debian 13",
+                installed: false,
+                available: true,
+                note: String::new(),
+            }],
+            foreign_i386: false,
+            acceleration: "software rendering".into(),
+            vulkan: vec![],
+            notes: vec![],
+        });
+        assert!(
+            !app.render(Surface::Settings, 960, 620)
+                .1
+                .iter()
+                .any(|(_, a)| matches!(a, Action::GamingPrepare)),
+            "with nothing selected there is no install button"
+        );
+        app.st.gaming.selected = vec!["gamemode".into()];
+        let (_, hits) = app.render(Surface::Settings, 960, 620);
+        assert!(hits.iter().any(|(_, a)| matches!(a, Action::GamingPrepare)));
+        assert!(!hits.iter().any(|(_, a)| matches!(a, Action::GamingInstall)));
+        app.st.gaming.confirm = true;
+        let (_, hits) = app.render(Surface::Settings, 960, 620);
+        assert!(hits.iter().any(|(_, a)| matches!(a, Action::GamingInstall)));
+        assert!(hits.iter().any(|(_, a)| matches!(a, Action::GamingCancel)));
+
+        // Sign in: the live USB checkbox cannot be toggled; an installed
+        // system with the greeter can.
+        app.st.settings.section = Section::SignIn;
+        app.st.autologin.loaded = true;
+        app.st.autologin.user = "refurb".into();
+        app.st.autologin.enabled = true;
+        app.st.autologin.greeter = true;
+        app.st.autologin.live = true;
+        let (_, hits) = app.render(Surface::Settings, 960, 620);
+        assert!(
+            !hits.iter().any(|(_, a)| matches!(a, Action::AutoLoginToggle)),
+            "the live USB must always sign in automatically"
+        );
+        app.st.autologin.live = false;
+        let (_, hits) = app.render(Surface::Settings, 960, 620);
+        assert!(hits.iter().any(|(_, a)| matches!(a, Action::AutoLoginToggle)));
     }
 }

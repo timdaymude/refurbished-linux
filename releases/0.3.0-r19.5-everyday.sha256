@@ -1,0 +1,66 @@
+fcf58991283030732eb078f5be551c18d130d699d37b9babb0f032d9e8ab6611  reawakening-os-0.3.0-r19.5-amd64.iso
+
+Reawakening OS 0.3.0-r19.5 - everyday desktop round (test candidate).
+
+r19.4 plus five usability changes, built on the same Debian 13 base, kernel
+(6.12.118), boot menus, kernel parameters, Safe Graphics entry, installer and
+workspace layout. No office suite; no Steam, Lutris, Wine, Proton, GameMode,
+MangoHud, Gamescope or ProtonUp-Qt in the image.
+
+1. Settings -> Drivers: a Driver Manager that scans only when the page opens
+   or Refresh is pressed. It reports Intel, AMD, NVIDIA and virtual graphics
+   with the active driver, render node, acceleration and Vulkan drivers;
+   Wi-Fi, Bluetooth and audio hardware; and missing drivers/firmware only when
+   a device really needs attention. Matching Debian 13 firmware packages are
+   offered with a confirmation card that names the package and explains why,
+   then installed by /usr/lib/refurb/refurb-drivers through pkexec (the
+   helper accepts only its fixed firmware list). Working hardware stays
+   Working; a virtual GPU is reported as software rendering, not a fault.
+
+2. Settings -> Gaming ("Prepare My Computer for Gaming") with the helper
+   /usr/lib/refurb/reawakening-gaming. It reuses the graphics facts, reports
+   acceleration, Vulkan and 32-bit (i386) status, explains what the computer
+   can and cannot do, and offers Steam (steam-installer, enabling i386),
+   Lutris, Heroic, GameMode, MangoHud, Gamescope, ProtonUp-Qt and Mesa Vulkan
+   drivers as individually ticked components. Nothing is installed until the
+   user ticks components and accepts a confirmation card. Debian 13 does not
+   carry gamescope, so it is shown as Not available rather than offered.
+
+3. Settings -> Sign in: "Sign in automatically when the computer starts",
+   on by default and showing the account name. Turning it off runs
+   /usr/lib/refurb/refurb-autologin disable through pkexec: a wrong password or
+   a cancelled dialog leaves it on. While on, boot is unchanged (getty@tty1
+   runs tty1-autologin). When off, the next boot shows a graphical sign-in
+   screen on tty1 (greetd + cage + gtkgreet, dark Reawakening wallpaper);
+   signing in starts the normal refurb-session. Re-enabling restores the
+   previous state. The live USB always signs in automatically and refuses
+   changes. Other personal settings stay password-free.
+
+4. Desktop right-click: Rename (simple inline field, spaces supported) and
+   Move to Trash (freedesktop trash, recoverable), with Delete Permanently
+   behind its own confirmation. Removing a shortcut moves only the desktop
+   copy; the application stays installed. This is the r18.2 implementation,
+   kept and verified in QEMU.
+
+5. Welcome page: same appearance and branding, now explaining the launcher,
+   the four workspaces, keyboard shortcuts checked against labwc's rc.xml,
+   installing apps from the App Store, wallpapers and personal preferences,
+   automatic security updates (switchable in Settings -> Updates) versus
+   user-initiated update checks, and help (Super + D diagnostics, Cockpit,
+   Drivers/Gaming). No new application.
+
+New packages in the image: greetd, gtkgreet, cage (Debian 13 main; the greeter
+is disabled until automatic sign-in is turned off). Verified in QEMU: live
+Driver/Gaming/Sign in pages, the gaming helper installing gamemode in the
+disposable live session, desktop rename with spaces and Move to Trash of a
+file and of a shortcut, the welcome page in Brave, and a full Calamares
+install followed by both sign-in states across installed-system reboots (see
+docs/round-19-5.md for the exact results). Not verified: physical hardware;
+the Driver Manager's firmware offer card was checked by a UI rendering test,
+not on physical hardware that needs firmware.
+
+No in-place upgrade: the installer erases the chosen disk. Back up first.
+r19.4 stays published for rollback. This is a test candidate, not a stable
+release; physical testing and owner acceptance come first.
+
+See docs/round-19-5.md.

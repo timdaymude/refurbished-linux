@@ -425,6 +425,43 @@ pub fn badge_right(cx: &mut Ctx, right: f32, y: f32, text: &str, fg: Color, bg: 
     w
 }
 
+/// A label with a tick box. The whole row is the hit region, so a click on the
+/// text works as well as a click on the box. A disabled row is drawn faint and
+/// swallows the click.
+pub fn checkbox(cx: &mut Ctx, r: Rect, checked: bool, label: &str, action: Action, enabled: bool) {
+    let hot = enabled && cx.hot(r);
+    if hot {
+        render::round(cx.pm, r, theme::RADIUS_SM, theme::line_soft());
+    }
+    let box_r = render::rect(r.x() + 2.0, r.y() + (r.height() - 18.0) / 2.0, 18.0, 18.0);
+    render::round(cx.pm, box_r, 4.0, if checked { theme::accent() } else { theme::well() });
+    render::round_stroke(
+        cx.pm,
+        box_r,
+        4.0,
+        if checked { theme::accent() } else { theme::line() },
+        1.0,
+    );
+    if checked {
+        cx.glyph(
+            icons::Glyph::Check,
+            render::rect(box_r.x() + 3.0, box_r.y() + 3.0, 12.0, 12.0),
+            theme::card(),
+            2.2,
+        );
+    }
+    cx.t(
+        r.x() + 30.0,
+        r.y(),
+        r.height(),
+        label,
+        theme::T_BODY,
+        MEDIUM,
+        if enabled { theme::ink() } else { theme::ink_faint() },
+    );
+    cx.hit(r, if enabled { action } else { Action::Nothing });
+}
+
 pub fn divider(cx: &mut Ctx, x: f32, y: f32, w: f32) {
     render::hline(cx.pm, x, y, w, theme::line_soft());
 }

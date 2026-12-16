@@ -1,0 +1,46 @@
+#!/bin/sh
+# refurb-drivers - install one Debian firmware package offered by Settings -> Drivers.
+#
+# Run through pkexec, so the user's own password authorises the change. The
+# package name is checked against this script's own list first: the argument can
+# never be anything but the firmware packages the Drivers page offers.
+set -u
+export DEBIAN_FRONTEND=noninteractive
+export LC_ALL=C
+
+usage() {
+    echo "usage: refurb-drivers --install <firmware-package>" >&2
+    exit 2
+}
+
+case "${1:-}" in
+    --install)
+        pkg=${2:-}
+        case "$pkg" in
+            firmware-iwlwifi|firmware-realtek|firmware-atheros|firmware-brcm80211|\
+            firmware-mediatek|firmware-misc-nonfree|firmware-intel-graphics|\
+            firmware-amd-graphics|firmware-sof-signed|firmware-intel-sound|bluez-firmware)
+                ;;
+            *)
+                echo "refurb-drivers: not a firmware package offered here: $pkg" >&2
+                exit 2
+                ;;
+        esac
+        if [ "$(id -u)" != 0 ]; then
+            echo "refurb-drivers: administrator rights are needed" >&2
+            exit 1
+        fi
+        echo "Updating the package lists..."
+        if ! apt-get --quiet update; then
+            echo "Could not reach the Debian package archive. Check the internet connection and try again."
+            exit 1
+        fi
+        echo "Installing $pkg..."
+        apt-get -y -o Dpkg::Options::=--force-confdef \
+                   -o Dpkg::Options::=--force-confold install "$pkg" || exit 1
+        echo "Installed $pkg."
+        ;;
+    *)
+        usage
+        ;;
+esac

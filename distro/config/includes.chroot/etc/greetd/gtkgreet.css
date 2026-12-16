@@ -1,0 +1,34 @@
+/* Reawakening OS sign-in screen: one dark card in the middle of the wallpaper. */
+window {
+    background-color: #0d1624;
+    background-image: url("file:///usr/share/backgrounds/reawakening/reawakening-default.png");
+    background-size: cover;
+    background-position: center;
+}
+
+box#body {
+    background-color: rgba(19, 33, 52, 0.92);
+    border: 1px solid #23364e;
+    border-radius: 14px;
+    padding: 36px 40px;
+}
+
+entry {
+    background-color: #0d1624;
+    border: 1px solid #35618f;
+    border-radius: 8px;
+    color: #eef3fb;
+    padding: 8px 10px;
+}
+
+button {
+    background-color: #5ea9ff;
+    border: none;
+    border-radius: 8px;
+    color: #132134;
+    padding: 8px 16px;
+}
+
+label {
+    color: #eef3fb;
+}

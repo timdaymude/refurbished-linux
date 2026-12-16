@@ -40,6 +40,9 @@
   }
   .card h2 { font-size: 15px; margin: 0 0 6px; }
   .card p { margin: 0; color: var(--soft); font-size: 13.5px; }
+  .card ul { margin: 6px 0 0; padding-left: 18px; color: var(--soft); font-size: 13.5px; }
+  .card li { margin: 3px 0; }
+  .wide { grid-column: 1 / -1; }
   a { color: var(--accent); text-decoration: none; }
   a:hover { text-decoration: underline; }
   .links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
@@ -76,20 +79,37 @@
 
   <div class="grid">
     <div class="card">
-      <h2>1. Get online</h2>
-      <p>Click the gear at the right of the bar, then Wi-Fi, and pick your network. The machine reconnects to it by itself from now on.</p>
+      <h2>Open any application</h2>
+      <p>Click the sun mark at the far left of the bar, or press <code>Super + Space</code>. The launcher opens with your shortcuts and an <strong>All Applications</strong> list below them. Type to search, then press Enter. <code>Super</code> is the Windows key, or Right Alt if you chose that in Settings → Keyboard.</p>
     </div>
     <div class="card">
-      <h2>2. Open your things</h2>
-      <p>Brave is the browser and it is already set up, with your files in the usual folders. Use Files for documents, pictures and downloads.</p>
+      <h2>Switch between workspaces</h2>
+      <p>The four boxes at the far left of the bar are four workspaces. Click a box, or press <code>Super + 1</code> to <code>Super + 4</code>, or <code>Ctrl + Alt + Left</code> and <code>Ctrl + Alt + Right</code>. Each workspace keeps its own open windows.</p>
+    </div>
+    <div class="card wide">
+      <h2>Keyboard shortcuts</h2>
+      <ul>
+        <li><code>Super + Space</code> — open the launcher. <code>Super + ,</code> — open Settings. <code>Super + E</code> — open Files. <code>Super + Return</code> — open Terminal.</li>
+        <li><code>Alt + Tab</code> — switch windows. <code>Super + F</code> or <code>Super + Up</code> — maximize or restore. <code>F11</code> — full screen. <code>Super + Q</code> or <code>Alt + F4</code> — close the window.</li>
+        <li><code>Super + L</code> — lock the screen. <code>Print</code> — take a screenshot. <code>Alt + Z</code> — start or stop voice dictation.</li>
+        <li><code>Super + D</code> — collect diagnostics for help (see below).</li>
+      </ul>
     </div>
     <div class="card">
-      <h2>3. Keep it updated</h2>
-      <p>Open the gear at the right of the bar and choose Updates. Debian security patches install on their own, once a day, and nothing ever restarts the computer. Everything else waits for you, and the switch is on that page.</p>
+      <h2>Install applications</h2>
+      <p>Open the launcher and choose <strong>App Store</strong>. Search for an application and press Install; it downloads from Flathub and appears in your launcher when it is ready. Installing asks for your account password. Browsing the store never asks for a password.</p>
     </div>
     <div class="card">
-      <h2>4. Find anything</h2>
-      <p>Press <code>Super + Space</code> to open the launcher, <code>Alt + Tab</code> to switch windows, and <code>Super + L</code> to lock the screen.</p>
+      <h2>Make it yours</h2>
+      <p>Open Settings to change the wallpaper and clock (Appearance), taskbar alignment (Appearance), screen arrangement (Display), keyboard (Keyboard) and sound (Sound). For a wallpaper, right-click any picture in Files and choose <strong>Set as Desktop Wallpaper</strong>. These personal settings never ask for a password.</p>
+    </div>
+    <div class="card">
+      <h2>Updates</h2>
+      <p>Debian <strong>security updates</strong> install on their own once a day, only from Debian's security archive, and nothing ever restarts the computer. You can turn them off in Settings → Updates under <strong>Automatic security updates</strong>. All other updates are checked only when you ask: open Settings → Updates and press <strong>Check for updates</strong>, then <strong>Install updates</strong>.</p>
+    </div>
+    <div class="card">
+      <h2>Help and problems</h2>
+      <p>Press <code>Super + D</code> (or type <code>refurb-diag</code> in Terminal) to collect a diagnostics report in your home folder. Nothing is uploaded; you choose who receives the file. For hardware and missing drivers, open Settings → Drivers. Optional gaming components are in Settings → Gaming. The <strong>Cockpit</strong> link below opens browser-based administration.</p>
     </div>
   </div>
 

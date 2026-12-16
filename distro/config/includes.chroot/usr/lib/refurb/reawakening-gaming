@@ -1,0 +1,84 @@
+#!/bin/sh
+# reawakening-gaming - optional gaming components for Settings -> Gaming.
+#
+# Nothing here is installed in the default image. The page offers the
+# components, the user picks what they want, and this helper installs only
+# those, from Debian 13's own repositories (Steam, Lutris, GameMode, MangoHud,
+# Gamescope, Mesa Vulkan drivers) or from Flathub (Heroic Games Launcher,
+# ProtonUp-Qt). Run through pkexec; every component id is checked against the
+# fixed table below before anything is installed.
+set -u
+export DEBIAN_FRONTEND=noninteractive
+export LC_ALL=C
+
+usage() {
+    echo "usage: reawakening-gaming --install <component>..." >&2
+    echo "       reawakening-gaming --components" >&2
+    exit 2
+}
+
+case "${1:-}" in
+    --components)
+        echo "steam lutris heroic gamemode mangohud gamescope protonup-qt vulkan"
+        ;;
+    --install)
+        shift
+        [ "$#" -gt 0 ] || usage
+        if [ "$(id -u)" != 0 ]; then
+            echo "reawakening-gaming: administrator rights are needed" >&2
+            exit 1
+        fi
+        apt_pkgs=""
+        flat_refs=""
+        need_i386=0
+        for id in "$@"; do
+            case "$id" in
+                steam)      apt_pkgs="$apt_pkgs steam-installer"; need_i386=1 ;;
+                lutris)     apt_pkgs="$apt_pkgs lutris" ;;
+                gamemode)   apt_pkgs="$apt_pkgs gamemode" ;;
+                mangohud)   apt_pkgs="$apt_pkgs mangohud" ;;
+                gamescope)  apt_pkgs="$apt_pkgs gamescope" ;;
+                vulkan)     apt_pkgs="$apt_pkgs mesa-vulkan-drivers" ;;
+                heroic)     flat_refs="$flat_refs com.heroicgameslauncher.hgl" ;;
+                protonup-qt) flat_refs="$flat_refs net.davidotek.pupgui2" ;;
+                *)
+                    echo "reawakening-gaming: unknown component: $id" >&2
+                    exit 2
+                    ;;
+            esac
+        done
+        if [ "$need_i386" = 1 ]; then
+            if ! dpkg --print-foreign-architectures 2>/dev/null | grep -qx i386; then
+                echo "Enabling 32-bit (i386) packages, which Steam needs..."
+                dpkg --add-architecture i386 || exit 1
+                if ! apt-get --quiet update; then
+                    echo "Could not reach the Debian package archive."
+                    exit 1
+                fi
+            fi
+        fi
+        if [ -n "$apt_pkgs" ]; then
+            echo "Updating the package lists..."
+            if ! apt-get --quiet update; then
+                echo "Could not reach the Debian package archive. Check the internet connection and try again."
+                exit 1
+            fi
+            echo "Installing from Debian 13:$apt_pkgs"
+            # Word splitting is intended: the list was built from the fixed table.
+            # shellcheck disable=SC2086
+            apt-get -y -o Dpkg::Options::=--force-confdef \
+                       -o Dpkg::Options::=--force-confold install $apt_pkgs || exit 1
+        fi
+        for ref in $flat_refs; do
+            echo "Installing $ref from Flathub..."
+            if ! flatpak install -y --system --noninteractive flathub "$ref"; then
+                echo "Could not install $ref from Flathub. Check the internet connection and try again."
+                exit 1
+            fi
+        done
+        echo "The selected components are installed."
+        ;;
+    *)
+        usage
+        ;;
+esac

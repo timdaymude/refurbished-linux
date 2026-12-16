@@ -34,6 +34,8 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 use crate::apps;
 use crate::desktop as desk;
 use crate::displays;
+use crate::drivers;
+use crate::gaming;
 use crate::keys::{Key, Keymap, Modifiers};
 use crate::prefs;
 use crate::system;
@@ -212,6 +214,16 @@ enum Msg {
     /// an installed application is in the launcher while the store is still
     /// open, and a removed one leaves it.
     AppsChanged,
+    /// A Driver Manager scan finished on its worker thread.
+    Drivers(Box<drivers::Report>),
+    DriverLog(String),
+    DriverDone(Result<String, String>),
+    /// A Gaming scan finished on its worker thread.
+    Gaming(Box<gaming::Report>),
+    GamingLog(String),
+    GamingDone(Result<String, String>),
+    /// Sign-in state re-read, with an optional line about what just changed.
+    AutoLogin(Result<system::AutoLoginState, String>, Option<String>),
 }
 
 /// How the desktop's wallpaper surface is holding the keyboard.
@@ -1810,6 +1822,15 @@ impl Session {
                 if section == Section::Updates {
                     self.spawn_update_recount();
                 }
+                if section == Section::Drivers {
+                    self.spawn_drivers();
+                }
+                if section == Section::Gaming {
+                    self.spawn_gaming();
+                }
+                if section == Section::SignIn {
+                    self.spawn_autologin();
+                }
             }
             Action::Wallpaper(index) => {
                 // The pixels are already decoded and cached, so the repaint at
@@ -1883,6 +1904,229 @@ impl Session {
                     Err(e) => self.app.st.updates_note.push(e),
                 }
                 self.invalidate(Some(Surface::Settings));
+            }
+            Action::DriversScan => self.spawn_drivers(),
+            Action::DriverPrepare(index) => {
+                let ok = self
+                    .app
+                    .st
+                    .drivers
+                    .report
+                    .as_ref()
+                    .and_then(|r| r.offers.get(index))
+                    .map(|o| !o.installed && o.available)
+                    .unwrap_or(false);
+                if ok {
+                    let ui = &mut self.app.st.drivers;
+                    ui.confirm = Some(index);
+                    ui.note.clear();
+                    ui.log.clear();
+                    ui.reboot = false;
+                }
+                self.invalidate(Some(Surface::Settings));
+            }
+            Action::DriverCancel => {
+                self.app.st.drivers.confirm = None;
+                self.invalidate(Some(Surface::Settings));
+            }
+            Action::DriverInstall => {
+                let Some(index) = self.app.st.drivers.confirm else {
+                    return;
+                };
+                let Some(pkg) = self
+                    .app
+                    .st
+                    .drivers
+                    .report
+                    .as_ref()
+                    .and_then(|r| r.offers.get(index))
+                    .filter(|o| !o.installed && o.available)
+                    .map(|o| o.package.clone())
+                else {
+                    return;
+                };
+                {
+                    let ui = &mut self.app.st.drivers;
+                    ui.installing = true;
+                    ui.confirm = None;
+                    ui.log.clear();
+                    ui.note.clear();
+                    ui.reboot = false;
+                }
+                self.invalidate(Some(Surface::Settings));
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    use std::io::{BufRead, BufReader};
+                    let child = std::process::Command::new("sh")
+                        .args([
+                            "-c",
+                            "exec /usr/bin/pkexec /usr/lib/refurb/refurb-drivers --install \"$1\" 2>&1",
+                            "refurb-drivers",
+                            &pkg,
+                        ])
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::null())
+                        .spawn();
+                    let done = match child {
+                        Ok(mut child) => {
+                            if let Some(out) = child.stdout.take() {
+                                for line in BufReader::new(out).lines().map_while(Result::ok) {
+                                    let _ = tx.send(Msg::DriverLog(line));
+                                }
+                            }
+                            match child.wait().ok().and_then(|s| s.code()) {
+                                Some(0) => Ok(format!("Installed {pkg}.")),
+                                Some(126) => Err(
+                                    "The password dialog was cancelled. Nothing was installed."
+                                        .to_string(),
+                                ),
+                                Some(127) => Err(
+                                    "Not allowed or the password was not accepted. Nothing was installed."
+                                        .to_string(),
+                                ),
+                                _ => Err(format!(
+                                    "Installing {pkg} failed. Read the log above for the reason."
+                                )),
+                            }
+                        }
+                        Err(e) => Err(format!("Could not start the installer: {e}")),
+                    };
+                    let _ = tx.send(Msg::DriverDone(done));
+                });
+            }
+            Action::GamingRefresh => self.spawn_gaming(),
+            Action::GamingPick(index) => {
+                let id = self
+                    .app
+                    .st
+                    .gaming
+                    .report
+                    .as_ref()
+                    .and_then(|r| r.components.get(index))
+                    .filter(|c| c.available && !c.installed)
+                    .map(|c| c.id.to_string());
+                if let Some(id) = id {
+                    let selected = &mut self.app.st.gaming.selected;
+                    if let Some(pos) = selected.iter().position(|s| *s == id) {
+                        selected.remove(pos);
+                    } else {
+                        selected.push(id);
+                    }
+                    self.app.st.gaming.note.clear();
+                    self.app.st.gaming.confirm = false;
+                }
+                self.invalidate(Some(Surface::Settings));
+            }
+            Action::GamingPrepare => {
+                if !self.app.st.gaming.selected.is_empty() && !self.app.st.gaming.installing {
+                    self.app.st.gaming.confirm = true;
+                    self.app.st.gaming.note.clear();
+                    self.app.st.gaming.log.clear();
+                }
+                self.invalidate(Some(Surface::Settings));
+            }
+            Action::GamingCancel => {
+                self.app.st.gaming.confirm = false;
+                self.invalidate(Some(Surface::Settings));
+            }
+            Action::GamingInstall => {
+                if !self.app.st.gaming.confirm {
+                    return;
+                }
+                let ids: Vec<String> = {
+                    let ui = &self.app.st.gaming;
+                    let Some(report) = ui.report.as_ref() else {
+                        return;
+                    };
+                    report
+                        .components
+                        .iter()
+                        .filter(|c| c.available && !c.installed && ui.selected.iter().any(|s| s == c.id))
+                        .map(|c| c.id.to_string())
+                        .collect()
+                };
+                if ids.is_empty() {
+                    return;
+                }
+                {
+                    let ui = &mut self.app.st.gaming;
+                    ui.installing = true;
+                    ui.confirm = false;
+                    ui.log.clear();
+                    ui.note.clear();
+                }
+                self.invalidate(Some(Surface::Settings));
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    use std::io::{BufRead, BufReader};
+                    let mut cmd = std::process::Command::new("sh");
+                    cmd.args([
+                        "-c",
+                        "exec /usr/bin/pkexec /usr/lib/refurb/reawakening-gaming --install \"$@\" 2>&1",
+                        "reawakening-gaming",
+                    ]);
+                    cmd.args(&ids);
+                    cmd.stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::null());
+                    let done = match cmd.spawn() {
+                        Ok(mut child) => {
+                            if let Some(out) = child.stdout.take() {
+                                for line in BufReader::new(out).lines().map_while(Result::ok) {
+                                    let _ = tx.send(Msg::GamingLog(line));
+                                }
+                            }
+                            match child.wait().ok().and_then(|s| s.code()) {
+                                Some(0) => Ok("The selected components are installed.".to_string()),
+                                Some(126) => Err(
+                                    "The password dialog was cancelled. Nothing was installed."
+                                        .to_string(),
+                                ),
+                                Some(127) => Err(
+                                    "Not allowed or the password was not accepted. Nothing was installed."
+                                        .to_string(),
+                                ),
+                                _ => Err(
+                                    "Installing did not finish. Read the log above for the reason."
+                                        .to_string(),
+                                ),
+                            }
+                        }
+                        Err(e) => Err(format!("Could not start the installer: {e}")),
+                    };
+                    let _ = tx.send(Msg::GamingDone(done));
+                });
+            }
+            Action::AutoLoginToggle => {
+                let ui = &self.app.st.autologin;
+                if ui.busy {
+                    return;
+                }
+                if !ui.loaded {
+                    self.spawn_autologin();
+                    return;
+                }
+                if ui.live {
+                    self.app.st.autologin.note =
+                        vec!["The live USB always signs in automatically.".to_string()];
+                    self.invalidate(Some(Surface::Settings));
+                    return;
+                }
+                let enable = !ui.enabled;
+                let busy_ui = &mut self.app.st.autologin;
+                busy_ui.busy = true;
+                busy_ui.note.clear();
+                self.invalidate(Some(Surface::Settings));
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    let note = match system::set_autologin(enable) {
+                        Ok(msg) => Some(msg),
+                        Err(e) => Some(e),
+                    };
+                    let state = system::autologin_state();
+                    let _ = tx.send(Msg::AutoLogin(state, note));
+                });
             }
             Action::DisplaySelect(index) => {
                 if index < self.app.st.display.outputs.len() {
@@ -2253,6 +2497,38 @@ impl Session {
         std::thread::spawn(move || {
             let displays = system::displays();
             let _ = tx.send(Msg::Displays(displays));
+        });
+    }
+
+    /// Settings → Drivers: scan on a worker thread. The scan runs only here,
+    /// when the page opens or Refresh is pressed; nothing scans in the background.
+    fn spawn_drivers(&mut self) {
+        self.app.st.drivers.loading = true;
+        self.invalidate(Some(Surface::Settings));
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let report = drivers::scan();
+            let _ = tx.send(Msg::Drivers(Box::new(report)));
+        });
+    }
+
+    /// Settings → Gaming: the same on-demand scan for the component list.
+    fn spawn_gaming(&mut self) {
+        self.app.st.gaming.loading = true;
+        self.invalidate(Some(Surface::Settings));
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let report = gaming::scan();
+            let _ = tx.send(Msg::Gaming(Box::new(report)));
+        });
+    }
+
+    /// Settings → Sign in: read the state without asking for a password.
+    fn spawn_autologin(&mut self) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let state = system::autologin_state();
+            let _ = tx.send(Msg::AutoLogin(state, None));
         });
     }
 
@@ -2708,6 +2984,91 @@ impl Session {
                         self.app.st.remote.note = vec![error];
                     }
                 }
+            }
+            Msg::Drivers(report) => {
+                let ui = &mut self.app.st.drivers;
+                ui.loading = false;
+                ui.report = Some(*report);
+                self.invalidate(Some(Surface::Settings));
+            }
+            Msg::DriverLog(line) => {
+                let ui = &mut self.app.st.drivers;
+                if ui.log.len() >= 200 {
+                    ui.log.remove(0);
+                }
+                ui.log.push(line);
+                self.invalidate(Some(Surface::Settings));
+            }
+            Msg::DriverDone(result) => {
+                {
+                    let ui = &mut self.app.st.drivers;
+                    ui.installing = false;
+                    match result {
+                        Ok(msg) => {
+                            ui.note = vec![
+                                msg,
+                                "Restart the computer so the new firmware loads.".to_string(),
+                            ];
+                            ui.reboot = true;
+                        }
+                        Err(e) => ui.note = vec![e],
+                    }
+                }
+                self.invalidate(Some(Surface::Settings));
+                self.spawn_drivers();
+            }
+            Msg::Gaming(report) => {
+                let ui = &mut self.app.st.gaming;
+                ui.loading = false;
+                // Keep only ticks that still make sense after the rescan.
+                let kept: Vec<String> = report
+                    .components
+                    .iter()
+                    .filter(|c| c.available && !c.installed && ui.selected.iter().any(|s| s == c.id))
+                    .map(|c| c.id.to_string())
+                    .collect();
+                ui.selected = kept;
+                ui.report = Some(*report);
+                self.invalidate(Some(Surface::Settings));
+            }
+            Msg::GamingLog(line) => {
+                let ui = &mut self.app.st.gaming;
+                if ui.log.len() >= 200 {
+                    ui.log.remove(0);
+                }
+                ui.log.push(line);
+                self.invalidate(Some(Surface::Settings));
+            }
+            Msg::GamingDone(result) => {
+                {
+                    let ui = &mut self.app.st.gaming;
+                    ui.installing = false;
+                    ui.confirm = false;
+                    match result {
+                        Ok(msg) => {
+                            ui.note = vec![msg];
+                            ui.selected.clear();
+                        }
+                        Err(e) => ui.note = vec![e],
+                    }
+                }
+                self.invalidate(Some(Surface::Settings));
+                self.spawn_gaming();
+            }
+            Msg::AutoLogin(result, note) => {
+                let ui = &mut self.app.st.autologin;
+                ui.busy = false;
+                ui.loaded = true;
+                if let Ok(state) = result {
+                    ui.live = state.live;
+                    ui.enabled = state.enabled;
+                    ui.user = state.user;
+                    ui.greeter = state.greeter;
+                }
+                if let Some(note) = note {
+                    ui.note = vec![note];
+                }
+                self.invalidate(Some(Surface::Settings));
             }
             Msg::Status(status) => {
                 // A poll that lands while a slider is being dragged must not

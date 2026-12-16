@@ -4,7 +4,7 @@
 
 A small, quick, browser-first operating system for computers that modern systems
 have left behind: dual-core, 2 GB of RAM, an old integrated GPU, a spinning disk.
-Version **0.3.0** (candidate r19.4; known-good r19.3) — dark by default, with a bootable ISO that
+Version **0.3.0** (candidate r19.5; known-good r19.4) — dark by default, with a bootable ISO that
 installs with the Calamares graphical installer and ships the Reawakening
 wallpapers.
 
@@ -49,15 +49,26 @@ icons, its own font, its own interaction model — running on top of the tiny
   booted as well. So the ordinary configuration is not definitively broken, the
   serial console is ruled out, and the earlier stops are still unexplained.
   ACPI `AE_ALREADY_EXISTS` lines print on those successful boots.
-- `reawakening-os-0.3.0-r19.4-amd64.iso` is the **current candidate**
-  (`v0.3.0-r19.4`, prerelease; 1,413,529,600 bytes, sha256
+- `reawakening-os-0.3.0-r19.5-amd64.iso` is the **current candidate**
+  (`v0.3.0-r19.5`, prerelease; 1,413,529,600 bytes, sha256
+  `fcf58991283030732eb078f5be551c18d130d699d37b9babb0f032d9e8ab6611`). It is
+  r19.4 plus five usability changes and no boot-menu, kernel, kernel-parameter,
+  Safe Graphics or installer change: a graphical Driver Manager
+  (Settings → Drivers), optional gaming setup with the separate
+  `reawakening-gaming` helper (Settings → Gaming; nothing gaming-related in the
+  image), an automatic sign-in checkbox that asks for the account password and
+  shows a graphical login screen when off, desktop Rename and Move to Trash
+  (the r18.2 implementation, verified again), and the improved welcome page.
+  Verified in QEMU only. **No in-place upgrade** — the installer erases the
+  disk. See `docs/round-19-5.md`.
+- `reawakening-os-0.3.0-r19.4-amd64.iso` is the **previous candidate and
+  rollback** (`v0.3.0-r19.4`, prerelease; 1,413,529,600 bytes, sha256
   `3b7dddea02214001a2e1d160aa61b40cb12595af037b05bdce537549103d8cc9`). It is
   r19.3 with two usability changes and no boot, kernel, driver, firmware or
   installer change: a picture opens in Ristretto and the arrow keys move
   through its folder, with zoom and fullscreen, and the file manager still
   offers Brave; the launcher's All Applications scrollbar can be dragged while
-  the wheel and the arrow keys keep working. Verified in QEMU only. **No
-  in-place upgrade** — the installer erases the disk. See
+  the wheel and the arrow keys keep working. Verified in QEMU only. See
   `docs/round-19-4.md`.
 - `reawakening-os-0.3.0-r19.3-amd64.iso` was the **installation candidate**
   (1,399,652,352 bytes, sha256

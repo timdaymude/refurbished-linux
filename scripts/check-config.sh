@@ -1049,6 +1049,31 @@ else
     err "a workspace shortcut named on the welcome page is not bound"
 fi
 
+echo "== r19.6: Flatpak file dialogs through xdg-desktop-portal"
+# The portal user units must be available to D-Bus activation. r8 masked them
+# when the live image had no FUSE, which left every Flatpak file picker dead.
+portal_hook="$DISTRO/config/hooks/normal/0500-session.hook.chroot"
+if ! grep -q 'ln -sf /dev/null "/etc/systemd/user/\$unit"' "$portal_hook" && \
+   grep -q 'rm -f "/etc/systemd/user/\$unit"' "$portal_hook" && \
+   grep -q 'xdg-desktop-portal.service' "$portal_hook" && \
+   grep -q 'xdg-document-portal.service' "$portal_hook" && \
+   grep -q 'xdg-permission-store.service' "$portal_hook"; then
+    ok "the portal user units are not masked and old masks are removed"
+else
+    err "the portal user units are masked, so Flatpak file dialogs cannot start"
+fi
+portal_conf="$INC/usr/share/xdg-desktop-portal/refurb-portals.conf"
+if grep -qx 'xdg-desktop-portal-gtk' "$DISTRO/config/package-lists/refurb-store.list.chroot" && \
+   grep -qx 'xdg-desktop-portal-wlr' "$DISTRO/config/package-lists/refurb-desktop.list.chroot" && \
+   grep -q '^default=gtk$' "$portal_conf" && \
+   grep -q '^org.freedesktop.impl.portal.FileChooser=gtk$' "$portal_conf" && \
+   grep -q '^org.freedesktop.impl.portal.ScreenCast=wlr$' "$portal_conf" && \
+   grep -q '^org.freedesktop.impl.portal.Screenshot=wlr$' "$portal_conf"; then
+    ok "the GTK file chooser and wlroots capture backends are selected for the refurb desktop"
+else
+    err "the refurb portal configuration or a portal backend is missing"
+fi
+
 if [ "$fail" -eq 0 ]; then
     echo ""
     echo "check-config: all checks passed"

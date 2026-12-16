@@ -52,13 +52,17 @@ ln -sf /usr/lib/systemd/system/getty@.service \
 # activated, and wireplumber is pulled in by pipewire. Before this round they
 # were not enabled at all and the session launcher had to spawn the daemons by
 # hand, outside systemd, where nothing could restart them.
-# Flatpak's document portal is not used by anything on this image and needs
-# FUSE, which a live system does not provide: it failed on every boot (D-Bus
-# activation from the browser) and left `systemctl --user` reporting "degraded".
-# Masked rather than shipped as a failed unit.
+# Flatpak applications reach file dialogs and the document portal through
+# xdg-desktop-portal. Its three user units are D-Bus activated on demand:
+# nothing runs until a Flatpak opens a dialog, and they stop with the session.
+# r8 masked them when the live image had no FUSE; that left every Flatpak file
+# picker with no portal at all (GNOME Boxes could not import an ISO, Popsicle's
+# Choose Image did nothing). fusermount3 is setuid again since r18.3 and
+# /dev/fuse exists, so the portal stack must stay available. Remove masks an
+# earlier build of this tree may have installed.
 for unit in xdg-document-portal.service xdg-permission-store.service \
             xdg-desktop-portal.service; do
-    ln -sf /dev/null "/etc/systemd/user/$unit"
+    rm -f "/etc/systemd/user/$unit"
 done
 
 install -d /etc/systemd/user/sockets.target.wants /etc/systemd/user/pipewire.service.wants

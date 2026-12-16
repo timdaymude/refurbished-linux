@@ -4,7 +4,7 @@
 
 A small, quick, browser-first operating system for computers that modern systems
 have left behind: dual-core, 2 GB of RAM, an old integrated GPU, a spinning disk.
-Version **0.3.0** (candidate r19.5; known-good r19.4) — dark by default, with a bootable ISO that
+Version **0.3.0** (candidate r19.6; known-good r19.5) — dark by default, with a bootable ISO that
 installs with the Calamares graphical installer and ships the Reawakening
 wallpapers.
 
@@ -49,7 +49,21 @@ icons, its own font, its own interaction model — running on top of the tiny
   booted as well. So the ordinary configuration is not definitively broken, the
   serial console is ruled out, and the earlier stops are still unexplained.
   ACPI `AE_ALREADY_EXISTS` lines print on those successful boots.
-- `reawakening-os-0.3.0-r19.5-amd64.iso` is the **current candidate**
+- `reawakening-os-0.3.0-r19.6-amd64.iso` is the **current candidate**
+  (`v0.3.0-r19.6`, prerelease; 1,413,529,600 bytes, sha256
+  `eb9b50328a7b30171f044cae68143e5edf31caa935a486da2292c6b514052ba0`). It is
+  r19.5 plus one shared system-level fix and no boot-menu, kernel,
+  kernel-parameter, Safe Graphics, installer, Debian base, Driver Manager,
+  Gaming, automatic sign-in, appearance or taskbar change: the three
+  xdg-desktop-portal user units that r8 had masked are no longer masked, and
+  `refurb-portals.conf` selects the GTK file-chooser backend and the wlroots
+  capture backend. Flatpak applications (Popsicle, GNOME Boxes, Text Editor)
+  now open, choose and save local files, including files on a removable USB
+  stick; native apps and the file manager are unchanged. No new package and no
+  broad Flatpak permission. Verified in QEMU only. **No in-place upgrade** — the
+  installer erases the disk. See `docs/round-19-6.md`.
+- `reawakening-os-0.3.0-r19.5-amd64.iso` is the **previous candidate and
+  rollback**
   (`v0.3.0-r19.5`, prerelease; 1,413,529,600 bytes, sha256
   `fcf58991283030732eb078f5be551c18d130d699d37b9babb0f032d9e8ab6611`). It is
   r19.4 plus five usability changes and no boot-menu, kernel, kernel-parameter,
@@ -61,8 +75,8 @@ icons, its own font, its own interaction model — running on top of the tiny
   (the r18.2 implementation, verified again), and the improved welcome page.
   Verified in QEMU only. **No in-place upgrade** — the installer erases the
   disk. See `docs/round-19-5.md`.
-- `reawakening-os-0.3.0-r19.4-amd64.iso` is the **previous candidate and
-  rollback** (`v0.3.0-r19.4`, prerelease; 1,413,529,600 bytes, sha256
+- `reawakening-os-0.3.0-r19.4-amd64.iso` is an **earlier candidate**
+  (`v0.3.0-r19.4`, prerelease; 1,413,529,600 bytes, sha256
   `3b7dddea02214001a2e1d160aa61b40cb12595af037b05bdce537549103d8cc9`). It is
   r19.3 with two usability changes and no boot, kernel, driver, firmware or
   installer change: a picture opens in Ristretto and the arrow keys move

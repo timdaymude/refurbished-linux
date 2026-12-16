@@ -1,0 +1,63 @@
+eb9b50328a7b30171f044cae68143e5edf31caa935a486da2292c6b514052ba0  reawakening-os-0.3.0-r19.6-amd64.iso
+
+Reawakening OS 0.3.0-r19.6 - Flatpak file dialogs through xdg-desktop-portal (test candidate).
+
+r19.5 plus one shared system-level fix. No boot menu, kernel, kernel parameter,
+Safe Graphics entry, installer step, Debian 13 base, Driver Manager, Gaming,
+automatic sign-in, appearance, taskbar or store policy change. No new package.
+
+Root cause: since r8 the session hook masked xdg-desktop-portal.service,
+xdg-document-portal.service and xdg-permission-store.service in /etc/systemd/user
+(linked to /dev/null) because the live image lacked FUSE. That mask was never
+removed although fusermount3 has been setuid since r18.3 and /dev/fuse exists.
+Flatpak applications reach file dialogs and the document portal through
+org.freedesktop.portal.Desktop, so Popsicle's Choose Image did nothing and GNOME
+Boxes could not import a local ISO.
+
+Fix: the hook now removes old mask links instead of creating them, and a new
+/usr/share/xdg-desktop-portal/refurb-portals.conf selects the GTK backend for
+default and FileChooser and the wlr backend for Screenshot and ScreenCast
+(XDG_CURRENT_DESKTOP=refurb matches neither backend's UseIn otherwise). The
+portal units stay D-Bus activated on demand: nothing runs at login, and they
+stop with the session. No Flatpak sandbox permission or override was added.
+
+Verified in QEMU (UEFI, 2 GB RAM, 1280x800):
+- Live r19.6 ISO: desktop boots; xdg-desktop-portal is loaded static/inactive,
+  not masked; /dev/fuse present; portal and document portal start on the live
+  system and the document portal mounts.
+- Full Calamares install to a blank 16 GiB disk reached All done; first boot
+  went straight to the desktop. Before any Flatpak use: portal units inactive,
+  no portal process, 7 user services, 460 MB used / 1507 MB available.
+- Popsicle 1.3.0: Choose Image opened the portal chooser; Downloads/tinycore.iso
+  was accepted (18.5 MiB shown, Next enabled); REFURBUSB/tinycore.iso was also
+  accepted; cancelled before writing anything.
+- GNOME Boxes 50.2: + -> Install from File opened the portal chooser; selecting
+  tinycore.iso reached the New Virtual Machine dialog with Create enabled
+  (Create was not clicked: no KVM in the test VM).
+- Text Editor 51.0: opened Downloads/phones.txt through the portal, edited it,
+  Ctrl+S saved it through the document portal; cat showed the saved line.
+- Removable USB: REFURBUSB auto-mounted at /media/testuser/REFURBUSB, appeared
+  in the portal/Popsicle/Boxes choosers and in PCManFM (1 item, tinycore.iso).
+- Native apps: Mousepad opened Downloads/notes.txt; PCManFM listed Downloads
+  and REFURBUSB. Launcher listed 26 installed apps and launched Popsicle's
+  Choose an Image window from its search result (USB Flasher) without a
+  terminal.
+- Memory after portal use with Text Editor open: used 723 MB, available 1244 MB
+  of 1967 MB; portal stack RSS about 93 MB; 17 user services (portals start on
+  demand and stay for the session).
+- Not verified: physical hardware; Boxes VM creation/start; the App Store's
+  Install button was not re-driven in this round (the same Flathub refs were
+  fetched on the build host and placed in the installed system's Flatpak
+  installation, then exercised in the guest); the wlr ScreenCast/Screenshot
+  backends were configured and started but not driven; no Flatpak app was
+  installed in the live session. Popsicle logs a non-blocking GLib-CRITICAL
+  g_variant_new_string warning during selection.
+
+ISO: reawakening-os-0.3.0-r19.6-amd64.iso, 1,413,529,600 bytes.
+SHA256: eb9b50328a7b30171f044cae68143e5edf31caa935a486da2292c6b514052ba0.
+
+No in-place upgrade: the installer erases the chosen disk. Back up first.
+r19.5 stays published for rollback. This is a test candidate, not a stable
+release; physical testing and owner acceptance come first.
+
+See docs/round-19-6.md.

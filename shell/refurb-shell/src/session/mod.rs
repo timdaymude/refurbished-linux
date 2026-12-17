@@ -221,7 +221,8 @@ enum Msg {
     /// A Gaming scan finished on its worker thread.
     Gaming(Box<gaming::Report>),
     GamingLog(String),
-    GamingDone(Result<String, String>),
+    /// One Gaming install finished: the component id and the result.
+    GamingDone(String, Result<String, String>),
     /// Sign-in state re-read, with an optional line about what just changed.
     AutoLogin(Result<system::AutoLoginState, String>, Option<String>),
 }
@@ -1782,7 +1783,20 @@ impl Session {
                 self.app.st.quick_open = false;
                 self.app.st.launcher_open = false;
                 match kind {
-                    WindowKind::Settings => self.spawn_displays(),
+                    WindowKind::Settings => {
+                        // Reopening Settings refreshes the page that is showing,
+                        // so an application installed or removed elsewhere (the
+                        // App Store, or a terminal) is reflected immediately.
+                        self.spawn_displays();
+                        match self.app.st.settings.section {
+                            Section::Remote => self.spawn_remote(),
+                            Section::Updates => self.spawn_update_recount(),
+                            Section::Drivers => self.spawn_drivers(),
+                            Section::Gaming => self.spawn_gaming(),
+                            Section::SignIn => self.spawn_autologin(),
+                            _ => {}
+                        }
+                    }
                 }
             }
             Action::WindowClose(kind) => {
@@ -1996,107 +2010,59 @@ impl Session {
                 });
             }
             Action::GamingRefresh => self.spawn_gaming(),
-            Action::GamingPick(index) => {
-                let id = self
+            Action::GamingInstall(index) => {
+                if self.app.st.gaming.installing.is_some() {
+                    return;
+                }
+                let comp = self
                     .app
                     .st
                     .gaming
                     .report
                     .as_ref()
                     .and_then(|r| r.components.get(index))
-                    .filter(|c| c.available && !c.installed)
-                    .map(|c| c.id.to_string());
-                if let Some(id) = id {
-                    let selected = &mut self.app.st.gaming.selected;
-                    if let Some(pos) = selected.iter().position(|s| *s == id) {
-                        selected.remove(pos);
-                    } else {
-                        selected.push(id);
-                    }
-                    self.app.st.gaming.note.clear();
-                    self.app.st.gaming.confirm = false;
-                }
-                self.invalidate(Some(Surface::Settings));
-            }
-            Action::GamingPrepare => {
-                if !self.app.st.gaming.selected.is_empty() && !self.app.st.gaming.installing {
-                    self.app.st.gaming.confirm = true;
-                    self.app.st.gaming.note.clear();
-                    self.app.st.gaming.log.clear();
-                }
-                self.invalidate(Some(Surface::Settings));
-            }
-            Action::GamingCancel => {
-                self.app.st.gaming.confirm = false;
-                self.invalidate(Some(Surface::Settings));
-            }
-            Action::GamingInstall => {
-                if !self.app.st.gaming.confirm {
+                    .cloned();
+                let Some(comp) = comp else {
                     return;
-                }
-                let ids: Vec<String> = {
-                    let ui = &self.app.st.gaming;
-                    let Some(report) = ui.report.as_ref() else {
-                        return;
-                    };
-                    report
-                        .components
-                        .iter()
-                        .filter(|c| c.available && !c.installed && ui.selected.iter().any(|s| s == c.id))
-                        .map(|c| c.id.to_string())
-                        .collect()
                 };
-                if ids.is_empty() {
+                if comp.installed || !comp.available {
                     return;
                 }
-                {
-                    let ui = &mut self.app.st.gaming;
-                    ui.installing = true;
-                    ui.confirm = false;
-                    ui.log.clear();
-                    ui.note.clear();
+                if comp.source == gaming::Source::Debian {
+                    // A system component changes the machine for every account,
+                    // so it opens the confirmation card before pkexec runs.
+                    self.app.st.gaming.confirm = Some(comp.id.to_string());
+                    self.app.st.gaming.note.clear();
+                    self.invalidate(Some(Surface::Settings));
+                    return;
                 }
+                // A Flathub application installs at once through Flatpak's
+                // system helper, the same password-free path as the App Store.
+                self.start_gaming_install(comp.id, comp.source);
+            }
+            Action::GamingConfirmInstall => {
+                let Some(id) = self.app.st.gaming.confirm.take() else {
+                    return;
+                };
+                let ok = self.app.st.gaming.installing.is_none()
+                    && self
+                        .app
+                        .st
+                        .gaming
+                        .report
+                        .as_ref()
+                        .and_then(|r| r.components.iter().find(|c| c.id == id.as_str()))
+                        .map(|c| {
+                            c.source == gaming::Source::Debian && c.available && !c.installed
+                        })
+                        .unwrap_or(false);
+                if ok {
+                    self.start_gaming_install(&id, gaming::Source::Debian);
+                }
+            }
+            Action::GamingConfirmCancel => {
+                self.app.st.gaming.confirm = None;
                 self.invalidate(Some(Surface::Settings));
-                let tx = self.tx.clone();
-                std::thread::spawn(move || {
-                    use std::io::{BufRead, BufReader};
-                    let mut cmd = std::process::Command::new("sh");
-                    cmd.args([
-                        "-c",
-                        "exec /usr/bin/pkexec /usr/lib/refurb/reawakening-gaming --install \"$@\" 2>&1",
-                        "reawakening-gaming",
-                    ]);
-                    cmd.args(&ids);
-                    cmd.stdin(std::process::Stdio::null())
-                        .stdout(std::process::Stdio::piped())
-                        .stderr(std::process::Stdio::null());
-                    let done = match cmd.spawn() {
-                        Ok(mut child) => {
-                            if let Some(out) = child.stdout.take() {
-                                for line in BufReader::new(out).lines().map_while(Result::ok) {
-                                    let _ = tx.send(Msg::GamingLog(line));
-                                }
-                            }
-                            match child.wait().ok().and_then(|s| s.code()) {
-                                Some(0) => Ok("The selected components are installed.".to_string()),
-                                Some(126) => Err(
-                                    "The password dialog was cancelled. Nothing was installed."
-                                        .to_string(),
-                                ),
-                                Some(127) => Err(
-                                    "Not allowed or the password was not accepted. Nothing was installed."
-                                        .to_string(),
-                                ),
-                                _ => Err(
-                                    "Installing did not finish. Read the log above for the reason."
-                                        .to_string(),
-                                ),
-                            }
-                        }
-                        Err(e) => Err(format!("Could not start the installer: {e}")),
-                    };
-                    let _ = tx.send(Msg::GamingDone(done));
-                });
             }
             Action::AutoLoginToggle => {
                 let ui = &self.app.st.autologin;
@@ -2520,6 +2486,122 @@ impl Session {
         std::thread::spawn(move || {
             let report = gaming::scan();
             let _ = tx.send(Msg::Gaming(Box::new(report)));
+        });
+    }
+
+    /// Start installing one Gaming component on a worker thread.
+    ///
+    /// Flathub applications call the helper directly: Flatpak's packaged polkit
+    /// rule authorizes active local users in the sudo group, which is the
+    /// password-free path the App Store already uses. Debian system components
+    /// run the helper through pkexec, so the account password is asked for in
+    /// the separate polkit dialog. Output is streamed back line by line,
+    /// including Flatpak's carriage-return progress updates.
+    fn start_gaming_install(&mut self, id: &str, source: gaming::Source) {
+        if self.app.st.gaming.installing.is_some() {
+            return;
+        }
+        let name = gaming::COMPONENTS
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| c.name)
+            .unwrap_or("component");
+        {
+            let ui = &mut self.app.st.gaming;
+            ui.installing = Some(id.to_string());
+            ui.confirm = None;
+            ui.failed.retain(|(failed_id, _)| failed_id != id);
+            ui.note.clear();
+            ui.log.clear();
+            ui.progress = None;
+        }
+        self.invalidate(Some(Surface::Settings));
+        let tx = self.tx.clone();
+        let id = id.to_string();
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let id_arg = id.as_str();
+            let script = if source == gaming::Source::Flathub {
+                "exec /usr/lib/refurb/reawakening-gaming --app-install \"$1\" 2>&1"
+            } else {
+                "exec /usr/bin/pkexec /usr/lib/refurb/reawakening-gaming --install \"$1\" 2>&1"
+            };
+            let mut cmd = std::process::Command::new("sh");
+            cmd.args(["-c", script, "reawakening-gaming", id_arg]);
+            cmd.stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null());
+            let done = match cmd.spawn() {
+                Ok(mut child) => {
+                    let mut last_error: Option<String> = None;
+                    let mut last_line: Option<String> = None;
+                    if let Some(mut out) = child.stdout.take() {
+                        let mut buf = [0u8; 1024];
+                        let mut pending: Vec<u8> = Vec::new();
+                        loop {
+                            match out.read(&mut buf) {
+                                Ok(0) => break,
+                                Ok(n) => {
+                                    for &b in &buf[..n] {
+                                        if b == b'\n' || b == b'\r' {
+                                            if pending.is_empty() {
+                                                continue;
+                                            }
+                                            let line = String::from_utf8_lossy(&pending)
+                                                .trim()
+                                                .to_string();
+                                            pending.clear();
+                                            if line.is_empty() {
+                                                continue;
+                                            }
+                                            let low = line.to_ascii_lowercase();
+                                            if low.contains("could not")
+                                                || low.contains("error")
+                                                || low.contains("failed")
+                                            {
+                                                last_error = Some(line.clone());
+                                            }
+                                            last_line = Some(line.clone());
+                                            let _ = tx.send(Msg::GamingLog(line));
+                                        } else {
+                                            pending.push(b);
+                                        }
+                                    }
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        if !pending.is_empty() {
+                            let line = String::from_utf8_lossy(&pending).trim().to_string();
+                            if !line.is_empty() {
+                                let _ = tx.send(Msg::GamingLog(line.clone()));
+                                last_line = Some(line);
+                            }
+                        }
+                    }
+                    match child.wait().ok().and_then(|s| s.code()) {
+                        Some(0) => Ok(format!(
+                            "{name} is installed. It is now in the application launcher."
+                        )),
+                        Some(126) if source == gaming::Source::Debian => Err(
+                            "The password dialog was cancelled. Nothing was installed."
+                                .to_string(),
+                        ),
+                        Some(127) if source == gaming::Source::Debian => Err(
+                            "The password was not accepted or permission was refused. Nothing was installed."
+                                .to_string(),
+                        ),
+                        _ => Err(last_error
+                            .or(last_line)
+                            .unwrap_or_else(|| {
+                                "The installer stopped before it finished. Check the internet connection and try again."
+                                    .to_string()
+                            })),
+                    }
+                }
+                Err(e) => Err(format!("Could not start the installer: {e}")),
+            };
+            let _ = tx.send(Msg::GamingDone(id, done));
         });
     }
 
@@ -3020,39 +3102,57 @@ impl Session {
             Msg::Gaming(report) => {
                 let ui = &mut self.app.st.gaming;
                 ui.loading = false;
-                // Keep only ticks that still make sense after the rescan.
-                let kept: Vec<String> = report
-                    .components
-                    .iter()
-                    .filter(|c| c.available && !c.installed && ui.selected.iter().any(|s| s == c.id))
-                    .map(|c| c.id.to_string())
-                    .collect();
-                ui.selected = kept;
+                // A component installed elsewhere or removed elsewhere is
+                // reflected by this scan. Drop failures that no longer apply
+                // because the component is now installed or unavailable.
+                ui.failed.retain(|(id, _)| {
+                    report
+                        .components
+                        .iter()
+                        .any(|c| c.id == id.as_str() && !c.installed && c.available)
+                });
                 ui.report = Some(*report);
                 self.invalidate(Some(Surface::Settings));
             }
             Msg::GamingLog(line) => {
                 let ui = &mut self.app.st.gaming;
+                if let Some(progress) = gaming::percent_in(&line) {
+                    ui.progress = Some(progress);
+                }
                 if ui.log.len() >= 200 {
                     ui.log.remove(0);
                 }
                 ui.log.push(line);
                 self.invalidate(Some(Surface::Settings));
             }
-            Msg::GamingDone(result) => {
+            Msg::GamingDone(id, result) => {
+                let success = result.is_ok();
                 {
                     let ui = &mut self.app.st.gaming;
-                    ui.installing = false;
-                    ui.confirm = false;
+                    if ui.installing.as_deref() == Some(id.as_str()) {
+                        ui.installing = None;
+                    }
+                    ui.progress = None;
+                    ui.confirm = None;
+                    ui.failed.retain(|(failed_id, _)| failed_id != &id);
                     match result {
                         Ok(msg) => {
                             ui.note = vec![msg];
-                            ui.selected.clear();
                         }
-                        Err(e) => ui.note = vec![e],
+                        Err(e) => {
+                            ui.note.clear();
+                            ui.failed.push((id, e));
+                        }
                     }
                 }
+                if success {
+                    // The launcher's own watcher also sees the new desktop
+                    // entry; rescan here so the entry is present immediately.
+                    self.app.reload_apps();
+                }
                 self.invalidate(Some(Surface::Settings));
+                // Always rescan: Installed is read from the real Flatpak or
+                // package state, never from the install command's exit code.
                 self.spawn_gaming();
             }
             Msg::AutoLogin(result, note) => {

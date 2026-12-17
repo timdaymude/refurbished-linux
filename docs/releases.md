@@ -6,6 +6,7 @@ full per-release report.
 
 | Release | Size (bytes) | SHA256 | Published | Local copy |
 |---|---|---|---|---|
+| 0.3.0-r19.7 Gaming through Flathub: Steam, Lutris, Heroic and ProtonUp-Qt install without a password via Flatpak (same path as App Store), Debian system components keep the confirmation card and password dialog, i386 is never enabled, per-app Not installed/Installing/Installed/Failed with Retry/Unavailable states refresh on reopen and after installs, accurate 64-bit wording, automatic sign-in checked again (greeter login, re-enable, persistence, live USB locked on); no boot, kernel, Safe Graphics, installer, base, appearance or portal change **(prerelease; test candidate, no physical test yet)** | 1,413,529,600 | `58b967cb8024f25b952b201a79e48f442ee8270fc132f36b3f4f6e038ef56a6c` | `v0.3.0-r19.7` — `reawakening-os-0.3.0-r19.7-amd64.iso` | none (release is the copy) |
 | 0.3.0-r19.6 Flatpak file dialogs through xdg-desktop-portal: the r8 portal masks are removed and the refurb desktop selects the GTK file chooser and wlroots capture backends; Popsicle, GNOME Boxes and Text Editor open/select/save local files, removable USB works and native apps are unchanged; no boot, kernel, kernel parameter, Safe Graphics, installer, base or appearance change; no new package **(prerelease; test candidate, no physical test yet)** | 1,413,529,600 | `eb9b50328a7b30171f044cae68143e5edf31caa935a486da2292c6b514052ba0` | `v0.3.0-r19.6` — `reawakening-os-0.3.0-r19.6-amd64.iso` | none (release is the copy) |
 | 0.3.0-r19.5 Driver Manager, optional gaming setup, automatic sign-in control with a graphical login screen, desktop Rename/Move to Trash verified and the improved welcome page; no boot, kernel, kernel parameter, Safe Graphics or installer change **(prerelease; test candidate, no physical test yet)** | 1,413,529,600 | `fcf58991283030732eb078f5be551c18d130d699d37b9babb0f032d9e8ab6611` | `v0.3.0-r19.5` — `reawakening-os-0.3.0-r19.5-amd64.iso` | none (release is the copy) |
 | 0.3.0-r19.4 pictures open in Ristretto (arrow keys through the folder, zoom, fullscreen; the file manager still offers Brave) and the launcher's All Applications scrollbar drags; no boot, kernel, driver, firmware or installer change **(prerelease; test candidate, no physical test yet)** | 1,413,529,600 | `3b7dddea02214001a2e1d160aa61b40cb12595af037b05bdce537549103d8cc9` | `v0.3.0-r19.4` — `reawakening-os-0.3.0-r19.4-amd64.iso` | none (release is the copy) |
@@ -57,6 +58,27 @@ applies to new images only.
 
 ## How each one was verified
 
+- **r19.7**: published as a prerelease with the ISO and its `.sha256` report.
+  Verified in QEMU: live ISO boots straight to the desktop and Settings → Sign in
+  is locked on (live USB always signs in automatically); full Calamares install
+  reaches the desktop automatically; Gaming page installs Steam and Lutris from
+  Flathub without a password, shows Installing progress, Installed with launcher
+  footer, Failed + Retry + error on a test-repo failure, and launcher entries
+  start both apps; GameMode, MangoHud and Mesa Vulkan drivers install through the
+  confirmation card and polkit password dialog (wrong password rejected); the
+  portal file chooser works from Lutris (r19.6 fix intact); after reboot the
+  installed states persist; automatic sign-in wrong-password/Cancel unchanged,
+  Off shows the graphical greeter and testuser reaches the desktop, re-enable
+  and reboot go straight to the desktop; uninstalling Steam and Lutris in the App
+  Store makes Gaming show Not installed again; no gaming helper, apt, dpkg,
+  Steam or Lutris process remains. Steam/Lutris downloads used a temporary local
+  signed Flatpak test repository in the guest (TCG network was too slow); the
+  shipped ISO keeps the normal Flathub remote. `cargo test` 102 passed;
+  `check-config.sh` all passed; helper checks passed; `verify_iso` passed. Not
+  verified: physical hardware, hardware GL/Vulkan rendering (VM has no active GL
+  driver, Steam showed no-i386-compat/no-input-dev-perms), Heroic/ProtonUp
+  individual installs, App Store install, in-game effects. See
+  `docs/round-19-7.md`.
 - **r18.7**: published as a prerelease labelled *awaiting physical verification*
   with the ISO and its `.sha256` report. Verified out of the finished image:
   `/live/vmlinuz` is still the built kernel byte for byte

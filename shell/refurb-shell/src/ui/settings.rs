@@ -1,7 +1,7 @@
 //! Settings: a single window with a section rail, in the shape Windows users
 //! expect. Everything here is either a `/sys` read or an explicit user action.
 
-use tiny_skia::Rect;
+use tiny_skia::{Color, Rect};
 
 use crate::drivers;
 use crate::prefs;
@@ -11,7 +11,7 @@ use crate::wallpaper;
 use crate::{icons, render, theme};
 
 use super::widgets::{self, Ctx};
-use super::{Action, Section, Tool, WindowKind};
+use super::{Action, GamingUi, Section, Tool, WindowKind};
 
 pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
     let drag = widgets::titlebar(cx, w, "Settings", icons::Glyph::Gear);
@@ -1122,16 +1122,189 @@ fn drivers(cx: &mut Ctx, pane: Rect) {
     }
 }
 
-/// Settings → Gaming ("Prepare My Computer for Gaming"). Reuses the Driver
-/// Manager's graphics facts, and installs only ticked components after the
-/// confirmation card, through `reawakening-gaming`.
+/// Small wrapped explanatory line for the Gaming page.
+fn small_note(cx: &mut Ctx, pane: Rect, y: &mut f32, text: &str, color: Color) {
+    let max = pane.width() - 40.0;
+    let px = theme::T_SMALL - 1.0;
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let candidate = if line.is_empty() {
+            word.to_string()
+        } else {
+            format!("{line} {word}")
+        };
+        if cx.measure(&candidate, px, REGULAR) > max && !line.is_empty() {
+            cx.t(pane.x() + 20.0, *y, 15.0, &line, px, REGULAR, color);
+            *y += 15.0;
+            line = word.to_string();
+        } else {
+            line = candidate;
+        }
+    }
+    if !line.is_empty() {
+        cx.t(pane.x() + 20.0, *y, 15.0, &line, px, REGULAR, color);
+        *y += 15.0;
+    }
+}
+
+/// One component row with its own state and button. The status comes from the
+/// actual scan plus the install that is running (see `gaming::state_of`).
+fn gaming_row(
+    cx: &mut Ctx,
+    pane: Rect,
+    y: f32,
+    index: usize,
+    comp: &crate::gaming::Component,
+    ui: &GamingUi,
+) {
+    let row = render::rect(pane.x() + 20.0, y, pane.width() - 40.0, 34.0);
+    let state = crate::gaming::state_of(comp, ui.installing.as_deref(), &ui.failed);
+    let dim = state == crate::gaming::InstallState::Unavailable;
+    cx.t(
+        row.x(),
+        y,
+        34.0,
+        comp.name,
+        theme::T_BODY,
+        MEDIUM,
+        if dim { theme::ink_faint() } else { theme::ink() },
+    );
+    let detail_x = row.x() + 188.0;
+    let action_zone = 166.0;
+    let avail_w = (row.right() - action_zone - detail_x).max(100.0);
+    let text = if dim { comp.note.as_str() } else { comp.detail };
+    let shown = cx.ellip(text, theme::T_SMALL - 1.0, REGULAR, avail_w);
+    cx.t(
+        detail_x,
+        y,
+        34.0,
+        &shown,
+        theme::T_SMALL - 1.0,
+        REGULAR,
+        if dim { theme::clay() } else { theme::ink_faint() },
+    );
+
+    let busy_elsewhere = ui.loading || ui.installing.is_some();
+    match state {
+        crate::gaming::InstallState::Installed => {
+            widgets::badge_right(
+                cx,
+                row.right(),
+                y + 8.5,
+                "Installed",
+                theme::accent_deep(),
+                theme::accent_soft(),
+            );
+        }
+        crate::gaming::InstallState::Unavailable => {
+            widgets::badge_right(
+                cx,
+                row.right(),
+                y + 8.5,
+                "Unavailable",
+                theme::ink_faint(),
+                theme::well(),
+            );
+        }
+        crate::gaming::InstallState::Installing => {
+            widgets::badge_right(
+                cx,
+                row.right(),
+                y + 8.5,
+                "Installing…",
+                theme::accent_deep(),
+                theme::accent_soft(),
+            );
+        }
+        crate::gaming::InstallState::Failed => {
+            if busy_elsewhere {
+                widgets::badge_right(
+                    cx,
+                    row.right(),
+                    y + 8.5,
+                    "Failed",
+                    theme::clay(),
+                    theme::clay_soft(),
+                );
+            } else {
+                widgets::badge_right(
+                    cx,
+                    row.right() - 88.0,
+                    y + 8.5,
+                    "Failed",
+                    theme::clay(),
+                    theme::clay_soft(),
+                );
+                widgets::button(
+                    cx,
+                    render::rect(row.right() - 80.0, y + 4.0, 80.0, 26.0),
+                    "Retry",
+                    widgets::Style::Secondary,
+                    Action::GamingInstall(index),
+                );
+            }
+        }
+        crate::gaming::InstallState::NotInstalled => {
+            if busy_elsewhere {
+                let label = if ui.loading { "Checking…" } else { "Not installed" };
+                widgets::badge_right(
+                    cx,
+                    row.right(),
+                    y + 8.5,
+                    label,
+                    theme::ink_soft(),
+                    theme::well(),
+                );
+            } else {
+                // Flathub applications install at once through Flatpak's own
+                // authorization; Debian system components open the confirmation
+                // card first. The ellipsis says a dialog follows.
+                let (label, w) = if comp.source == crate::gaming::Source::Flathub {
+                    ("Install", 82.0)
+                } else {
+                    ("Install…", 92.0)
+                };
+                widgets::button(
+                    cx,
+                    render::rect(row.right() - w, y + 4.0, w, 26.0),
+                    label,
+                    widgets::Style::Primary,
+                    Action::GamingInstall(index),
+                );
+            }
+        }
+    }
+}
+
+fn gaming_group(
+    cx: &mut Ctx,
+    pane: Rect,
+    mut y: f32,
+    report: &crate::gaming::Report,
+    ui: &GamingUi,
+    source: crate::gaming::Source,
+) -> f32 {
+    for (index, comp) in report.components.iter().enumerate() {
+        if comp.source == source {
+            gaming_row(cx, pane, y, index, comp, ui);
+            y += 34.0;
+        }
+    }
+    y
+}
+
+/// Settings → Gaming ("Prepare My Computer for Gaming"). Flathub applications
+/// (Steam, Lutris, Heroic Games Launcher, ProtonUp-Qt) install one click at a
+/// time through Flatpak's system helper, without a password; Debian system
+/// components open a confirmation card and use pkexec. Every row shows its
+/// real state: Not installed, Installing, Installed, Failed or Unavailable.
 fn gaming(cx: &mut Ctx, pane: Rect) {
     let st = cx.st;
     let mut y = heading(
         cx,
         pane,
         "Gaming",
-        "Optional setup. Nothing here is installed unless you choose it.",
+        "Optional apps and system components. Nothing is installed unless you choose it.",
     );
     widgets::button(
         cx,
@@ -1141,83 +1314,6 @@ fn gaming(cx: &mut Ctx, pane: Rect) {
         Action::GamingRefresh,
     );
     let ui = &st.gaming;
-
-    if ui.installing {
-        widgets::section_label(cx, pane.x() + 20.0, y, "Installing");
-        y += 20.0;
-        cx.t(
-            pane.x() + 20.0,
-            y,
-            18.0,
-            "Your password may be asked for in a separate dialog. Large downloads take time.",
-            theme::T_SMALL,
-            REGULAR,
-            theme::ink_soft(),
-        );
-        y += 24.0;
-        log_box(cx, pane, y, &ui.log);
-        return;
-    }
-
-    if ui.confirm {
-        let Some(report) = ui.report.as_ref() else {
-            return;
-        };
-        let names: Vec<&str> = report
-            .components
-            .iter()
-            .filter(|c| c.available && !c.installed && ui.selected.iter().any(|s| s == c.id))
-            .map(|c| c.name)
-            .collect();
-        widgets::section_label(cx, pane.x() + 20.0, y, "Confirm installation");
-        y += 24.0;
-        cx.t(
-            pane.x() + 20.0,
-            y,
-            24.0,
-            "Install the selected components?",
-            theme::T_TITLE,
-            SEMIBOLD,
-            theme::ink(),
-        );
-        y += 28.0;
-        for name in &names {
-            cx.t(
-                pane.x() + 28.0,
-                y,
-                19.0,
-                &format!("• {name}"),
-                theme::T_BODY,
-                MEDIUM,
-                theme::ink(),
-            );
-            y += 19.0;
-        }
-        y += 10.0;
-        paragraph(
-            cx,
-            pane,
-            &mut y,
-            "They come from Debian 13's official repositories and from Flathub. Installing needs the internet and your account password. Steam and the other components are large downloads. Nothing else is installed, and you can remove any of them later with the Software store.",
-        );
-        let by = (y + 14.0).min(pane.bottom() - 46.0);
-        widgets::button(
-            cx,
-            render::rect(pane.x() + 20.0, by, 132.0, 34.0),
-            "Install now",
-            widgets::Style::Primary,
-            Action::GamingInstall,
-        );
-        widgets::button(
-            cx,
-            render::rect(pane.x() + 162.0, by, 96.0, 34.0),
-            "Cancel",
-            widgets::Style::Secondary,
-            Action::GamingCancel,
-        );
-        return;
-    }
-
     let Some(report) = ui.report.as_ref() else {
         cx.t(
             pane.x() + 20.0,
@@ -1230,93 +1326,185 @@ fn gaming(cx: &mut Ctx, pane: Rect) {
         );
         return;
     };
-    if ui.loading {
-        cx.t(
-            pane.x() + 20.0,
-            y,
-            16.0,
-            "Checking this computer…",
-            theme::T_SMALL,
-            REGULAR,
-            theme::ink_faint(),
-        );
-        y += 18.0;
-    }
-    for note in &report.notes {
-        let warn = note.contains("No hardware")
-            || note.contains("not installed")
-            || note.contains("not enabled");
-        let shown = cx.ellip(note, theme::T_SMALL - 1.0, REGULAR, pane.width() - 40.0);
-        cx.t(
-            pane.x() + 20.0,
-            y,
-            17.0,
-            &shown,
-            theme::T_SMALL - 1.0,
-            REGULAR,
-            if warn { theme::clay() } else { theme::ink_soft() },
-        );
-        y += 17.0;
-    }
-    y += 6.0;
-    for (i, comp) in report.components.iter().enumerate() {
-        let row = render::rect(pane.x() + 20.0, y, pane.width() - 40.0, 31.0);
-        let ticked = ui.selected.iter().any(|s| s == comp.id);
-        let enabled = !comp.installed && comp.available && !ui.loading;
-        widgets::checkbox(cx, row, ticked, comp.name, Action::GamingPick(i), enabled);
-        let detail_x = row.x() + 200.0;
-        let text = if comp.installed || comp.available {
-            comp.detail.to_string()
-        } else {
-            comp.note.clone()
+
+    // ---- confirmation card: only Debian system components reach this ----
+    if let Some(id) = ui.confirm.as_deref() {
+        let Some(comp) = report.components.iter().find(|c| c.id == id) else {
+            return;
         };
-        let avail_w = (row.right() - 92.0 - detail_x).max(120.0);
-        let shown = cx.ellip(&text, theme::T_SMALL - 1.0, REGULAR, avail_w);
+        let Some(def) = crate::gaming::COMPONENTS.iter().find(|d| d.id == id) else {
+            return;
+        };
+        widgets::section_label(cx, pane.x() + 20.0, y, "Confirm system component");
+        y += 24.0;
         cx.t(
-            detail_x,
+            pane.x() + 20.0,
             y,
-            31.0,
-            &shown,
-            theme::T_SMALL - 1.0,
-            REGULAR,
-            theme::ink_faint(),
+            24.0,
+            &format!("Install {}?", comp.name),
+            theme::T_TITLE,
+            SEMIBOLD,
+            theme::ink(),
         );
-        if comp.installed {
-            widgets::badge_right(cx, row.right() - 2.0, y + 7.0, "Installed", theme::ink_soft(), theme::well());
-        } else if !comp.available {
-            widgets::badge_right(cx, row.right() - 2.0, y + 7.0, "Not available", theme::clay(), theme::clay_soft());
-        } else {
-            widgets::badge_right(cx, row.right() - 2.0, y + 7.0, comp.source, theme::accent_deep(), theme::accent_soft());
-        }
-        y += 31.0;
-    }
-    y += 5.0;
-    let count = ui.selected.len();
-    let label = if count == 0 {
-        "Select components above".to_string()
-    } else {
-        format!("Install selected ({count})…")
-    };
-    if y < pane.bottom() - 36.0 {
+        y += 30.0;
+        cx.t(
+            pane.x() + 20.0,
+            y,
+            20.0,
+            &format!("Package: {} (Debian 13)", def.package),
+            theme::T_BODY,
+            MEDIUM,
+            theme::accent_deep(),
+        );
+        y += 28.0;
+        paragraph(
+            cx,
+            pane,
+            &mut y,
+            &format!(
+                "This is a Debian 13 system component, not a Flathub application. It adds {} for every account on this computer, so administrator rights are required: your account password is asked for in a separate dialog. Only this component is installed; nothing else is changed.",
+                comp.name
+            ),
+        );
+        y += 8.0;
+        paragraph(
+            cx,
+            pane,
+            &mut y,
+            "The system stays 64-bit. No 32-bit architecture is turned on for the whole system. Flathub applications such as Steam are installed on their own without a password.",
+        );
+        let by = (y + 14.0).min(pane.bottom() - 46.0);
         widgets::button(
             cx,
-            render::rect(pane.x() + 20.0, y, 190.0, 32.0),
-            &label,
-            if count == 0 { widgets::Style::Secondary } else { widgets::Style::Primary },
-            if count == 0 { Action::Nothing } else { Action::GamingPrepare },
+            render::rect(pane.x() + 20.0, by, 132.0, 34.0),
+            "Install now",
+            widgets::Style::Primary,
+            Action::GamingConfirmInstall,
+        );
+        widgets::button(
+            cx,
+            render::rect(pane.x() + 162.0, by, 96.0, 34.0),
+            "Cancel",
+            widgets::Style::Secondary,
+            Action::GamingConfirmCancel,
+        );
+        return;
+    }
+
+    for note in &report.notes {
+        let warn = note.contains("No hardware")
+            || note.starts_with("Vulkan support is not installed");
+        small_note(
+            cx,
+            pane,
+            &mut y,
+            note,
+            if warn { theme::clay() } else { theme::ink_soft() },
         );
     }
-    if !ui.note.is_empty() {
-        let shown = cx.ellip(&ui.note.join(" "), theme::T_SMALL, MEDIUM, pane.width() - 40.0);
+    y += 4.0;
+
+    widgets::section_label(
+        cx,
+        pane.x() + 20.0,
+        y,
+        "Gaming apps · Flathub (no password needed)",
+    );
+    y += 20.0;
+    y = gaming_group(
+        cx,
+        pane,
+        y,
+        report,
+        ui,
+        crate::gaming::Source::Flathub,
+    );
+    y += 8.0;
+    widgets::section_label(
+        cx,
+        pane.x() + 20.0,
+        y,
+        "System components · Debian 13 (administrator password)",
+    );
+    y += 20.0;
+    y = gaming_group(
+        cx,
+        pane,
+        y,
+        report,
+        ui,
+        crate::gaming::Source::Debian,
+    );
+
+    // ---- footer: install activity or the result of the last action ----
+    if let Some(id) = ui.installing.as_deref() {
+        let name = report
+            .components
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| c.name)
+            .unwrap_or("component");
+        let base = pane.bottom() - 46.0;
+        let pct = ui
+            .progress
+            .map(|p| format!(" {}%", (p * 100.0).round() as i32))
+            .unwrap_or_default();
         cx.t(
             pane.x() + 20.0,
-            pane.bottom() - 22.0,
+            base,
             16.0,
-            &shown,
+            &format!("Installing {name}…{pct}"),
             theme::T_SMALL,
             MEDIUM,
             theme::accent_deep(),
         );
+        let last = ui
+            .log
+            .iter()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| "Starting…".to_string());
+        let shown = cx.ellip(&last, theme::T_SMALL - 1.0, REGULAR, pane.width() - 40.0);
+        cx.t(
+            pane.x() + 20.0,
+            base + 17.0,
+            15.0,
+            &shown,
+            theme::T_SMALL - 1.0,
+            REGULAR,
+            theme::ink_soft(),
+        );
+        if let Some(progress) = ui.progress {
+            let bar = render::rect(pane.x() + 20.0, base + 36.0, pane.width() - 40.0, 4.0);
+            render::round(cx.pm, bar, 2.0, theme::well());
+            let filled = render::rect(
+                bar.x(),
+                bar.y(),
+                (bar.width() * progress.clamp(0.0, 1.0)).max(2.0),
+                bar.height(),
+            );
+            render::round(cx.pm, filled, 2.0, theme::accent());
+        }
+    } else {
+        let mut fy = (y + 4.0).max(pane.bottom() - 40.0).min(pane.bottom() - 16.0);
+        for line in &ui.note {
+            if fy + 15.0 <= pane.bottom() - 4.0 {
+                small_note(cx, pane, &mut fy, line, theme::accent_deep());
+            }
+        }
+        if let Some((id, message)) = ui.failed.last() {
+            let name = report
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| c.name)
+                .unwrap_or(id.as_str());
+            let text = format!("{name} was not installed: {message}");
+            if fy + 15.0 <= pane.bottom() - 4.0 {
+                small_note(cx, pane, &mut fy, &text, theme::clay());
+            }
+        }
     }
 }
 

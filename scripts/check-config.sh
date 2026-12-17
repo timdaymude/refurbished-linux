@@ -981,7 +981,7 @@ if grep -qx 'greetd' "$DISTRO/config/package-lists/refurb-desktop.list.chroot" &
 else
     err "greetd, gtkgreet and cage must be listed for the sign-in screen"
 fi
-if grep -Eq '^[[:space:]]*(steam-installer|lutris|gamemode|mangohud|gamescope|protonup-qt)[[:space:]]*$' \
+if grep -Eq '^[[:space:]]*(steam|steam-installer|lutris|gamemode|mangohud|gamescope|protonup-qt|mesa-vulkan-drivers)[[:space:]]*$' \
        "$DISTRO"/config/package-lists/*.list.chroot; then
     err "a gaming component leaked into the default package lists"
 else
@@ -1012,15 +1012,18 @@ if grep -q 'refurb-drivers --install' shell/refurb-shell/src/session/mod.rs && \
    grep -q 'reawakening-gaming --install' shell/refurb-shell/src/session/mod.rs && \
    grep -q 'pkexec /usr/lib/refurb/refurb-drivers' shell/refurb-shell/src/session/mod.rs && \
    grep -q 'pkexec /usr/lib/refurb/reawakening-gaming' shell/refurb-shell/src/session/mod.rs; then
-    ok "Drivers and Gaming install through pkexec and the fixed helpers"
+    ok "Drivers and Gaming system components install through pkexec and the fixed helpers"
 else
-    err "Drivers or Gaming do not use the pkexec helpers"
+    err "Drivers or Gaming system components do not use the pkexec helpers"
 fi
-if grep -q 'steam-installer' "$INC/usr/lib/refurb/reawakening-gaming" && \
+if grep -q 'com.valvesoftware.Steam' "$INC/usr/lib/refurb/reawakening-gaming" && \
+   grep -q 'net.lutris.Lutris' "$INC/usr/lib/refurb/reawakening-gaming" && \
    grep -q 'com.heroicgameslauncher.hgl' "$INC/usr/lib/refurb/reawakening-gaming" && \
    grep -q 'net.davidotek.pupgui2' "$INC/usr/lib/refurb/reawakening-gaming" && \
-   grep -q 'dpkg --add-architecture i386' "$INC/usr/lib/refurb/reawakening-gaming"; then
-    ok "the gaming helper covers Steam, Lutris, Heroic, GameMode, MangoHud, Gamescope, ProtonUp-Qt and Vulkan"
+   grep -q 'mesa-vulkan-drivers' "$INC/usr/lib/refurb/reawakening-gaming" && \
+   grep -q 'gamemode' "$INC/usr/lib/refurb/reawakening-gaming" && \
+   grep -q 'mangohud' "$INC/usr/lib/refurb/reawakening-gaming"; then
+    ok "the gaming helper covers the Flathub apps and the Debian system components"
 else
     err "the gaming helper is missing a component"
 fi
@@ -1072,6 +1075,54 @@ if grep -qx 'xdg-desktop-portal-gtk' "$DISTRO/config/package-lists/refurb-store.
     ok "the GTK file chooser and wlroots capture backends are selected for the refurb desktop"
 else
     err "the refurb portal configuration or a portal backend is missing"
+fi
+
+echo "== r19.7: Gaming through Flathub, per-app states and sign-in"
+gaming_helper="$INC/usr/lib/refurb/reawakening-gaming"
+if grep -q -- '--app-install' "$gaming_helper" && \
+   grep -q 'flatpak install -y --system --noninteractive flathub' "$gaming_helper" && \
+   ! grep -q 'dpkg --add-architecture i386' "$gaming_helper" && \
+   ! grep -q 'steam-installer' "$gaming_helper"; then
+    ok "Steam and Lutris use Flathub and the helper never enables i386 system-wide"
+else
+    err "Steam or Lutris still use Debian/i386, or the helper enables i386"
+fi
+if grep -q 'reawakening-gaming --app-install' shell/refurb-shell/src/session/mod.rs && \
+   grep -q 'pkexec /usr/lib/refurb/reawakening-gaming --install' shell/refurb-shell/src/session/mod.rs; then
+    ok "Flathub apps install without pkexec; Debian system components still use the fixed pkexec helper"
+else
+    err "Gaming does not use the password-free Flatpak path for applications"
+fi
+if grep -q 'InstallState' shell/refurb-shell/src/gaming.rs && \
+   grep -q 'NotInstalled' shell/refurb-shell/src/gaming.rs && \
+   grep -q 'Installing' shell/refurb-shell/src/gaming.rs && \
+   grep -q 'Failed' shell/refurb-shell/src/gaming.rs && \
+   grep -q 'Unavailable' shell/refurb-shell/src/gaming.rs && \
+   grep -q 'Retry' shell/refurb-shell/src/ui/settings.rs; then
+    ok "Gaming rows show Not installed, Installing, Installed, Failed with Retry and Unavailable"
+else
+    err "the Gaming page is missing one of the per-application states"
+fi
+if grep -q 'COMPAT_NOTE' shell/refurb-shell/src/gaming.rs && \
+   grep -q '64-bit' shell/refurb-shell/src/gaming.rs && \
+   grep -q 'most modern games are 64-bit' shell/refurb-shell/src/gaming.rs && \
+   ! grep -q 'Steam turns them on when' shell/refurb-shell/src/gaming.rs; then
+    ok "the compatibility wording explains 64-bit and optional 32-bit compatibility"
+else
+    err "the 32-bit compatibility wording is still misleading"
+fi
+if grep -q 'Section::Gaming => self.spawn_gaming(),' shell/refurb-shell/src/session/mod.rs && \
+   grep -q 'Action::GamingRefresh => self.spawn_gaming(),' shell/refurb-shell/src/session/mod.rs && \
+   [ "$(grep -c 'self.spawn_gaming();' shell/refurb-shell/src/session/mod.rs)" -ge 2 ]; then
+    ok "Gaming rescans when Settings reopens and after each install finishes"
+else
+    err "Gaming does not refresh its real state on reopen or after installing"
+fi
+if grep -q 'failed.retain' shell/refurb-shell/src/session/mod.rs && \
+   grep -q 'reload_apps' shell/refurb-shell/src/session/mod.rs; then
+    ok "Gaming clears stale failures and asks the launcher to reload after an install"
+else
+    err "Gaming does not reconcile failure or launcher state after an install"
 fi
 
 if [ "$fail" -eq 0 ]; then

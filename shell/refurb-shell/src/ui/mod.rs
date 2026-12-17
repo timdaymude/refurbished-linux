@@ -275,16 +275,16 @@ pub enum Action {
     DriverInstall,
     /// Close the installation card without installing anything.
     DriverCancel,
-    /// Scan the gaming components and graphics facts again.
+    /// Scan the gaming apps, system components and graphics facts again.
     GamingRefresh,
-    /// Tick or untick one component on the Gaming page.
-    GamingPick(usize),
-    /// Show the confirmation card for the ticked components.
-    GamingPrepare,
-    /// Install the ticked components, as listed on the confirmation card.
-    GamingInstall,
+    /// Install (or retry) the component at this index. A Flathub application
+    /// starts at once without a password; a Debian system component opens the
+    /// confirmation card first.
+    GamingInstall(usize),
+    /// Install the Debian system component the confirmation card is showing.
+    GamingConfirmInstall,
     /// Close the gaming confirmation card.
-    GamingCancel,
+    GamingConfirmCancel,
     /// Turn automatic sign-in off (asks for the password) or back on.
     AutoLoginToggle,
     /// Select one display's row in Settings → Display.
@@ -433,15 +433,21 @@ pub struct DriversUi {
     pub reboot: bool,
 }
 
-/// Settings → Gaming: the scan, the ticked components and the installation card.
+/// Settings → Gaming: the scan, the component being installed and the
+/// confirmation card for a system component.
 #[derive(Clone, Debug, Default)]
 pub struct GamingUi {
     pub loading: bool,
     pub report: Option<crate::gaming::Report>,
-    pub selected: Vec<String>,
-    pub confirm: bool,
-    pub installing: bool,
+    /// Id of the component being installed right now, if any.
+    pub installing: Option<String>,
+    /// Id of the Debian system component whose confirmation card is open.
+    pub confirm: Option<String>,
     pub log: Vec<String>,
+    /// Last progress percentage reported by Flatpak, 0..1.
+    pub progress: Option<f32>,
+    /// Last failure message for a component, kept until Retry succeeds.
+    pub failed: Vec<(String, String)>,
     pub note: Vec<String>,
 }
 
@@ -1276,39 +1282,75 @@ mod tests {
         assert!(hits.iter().any(|(_, a)| matches!(a, Action::DriverInstall)));
         assert!(hits.iter().any(|(_, a)| matches!(a, Action::DriverCancel)));
 
-        // Gaming: nothing is ticked by default, the install button only opens
-        // the confirmation card, and the card names the selected component.
+        // Gaming: each row has its own Install action. A Flathub application
+        // starts without a confirmation card; a Debian system component only
+        // installs from the confirmation card. Installed and unavailable rows
+        // never offer an install action, and an install in progress hides the
+        // other buttons.
         app.st.settings.section = Section::Gaming;
         app.st.gaming.report = Some(crate::gaming::Report {
-            components: vec![crate::gaming::Component {
-                id: "gamemode",
-                name: "GameMode",
-                detail: "Tunes the CPU governor for games".into(),
-                source: "Debian 13",
-                installed: false,
-                available: true,
-                note: String::new(),
-            }],
-            foreign_i386: false,
+            components: vec![
+                crate::gaming::Component {
+                    id: "steam",
+                    name: "Steam",
+                    detail: "Valve's game store".into(),
+                    source: crate::gaming::Source::Flathub,
+                    installed: false,
+                    available: true,
+                    note: String::new(),
+                },
+                crate::gaming::Component {
+                    id: "gamemode",
+                    name: "GameMode",
+                    detail: "Tunes the CPU governor for games".into(),
+                    source: crate::gaming::Source::Debian,
+                    installed: false,
+                    available: true,
+                    note: String::new(),
+                },
+                crate::gaming::Component {
+                    id: "gamescope",
+                    name: "Gamescope",
+                    detail: "Micro-compositor".into(),
+                    source: crate::gaming::Source::Debian,
+                    installed: false,
+                    available: false,
+                    note: "Not available in Debian 13's repositories.".into(),
+                },
+            ],
             acceleration: "software rendering".into(),
             vulkan: vec![],
             notes: vec![],
         });
-        assert!(
-            !app.render(Surface::Settings, 960, 620)
-                .1
-                .iter()
-                .any(|(_, a)| matches!(a, Action::GamingPrepare)),
-            "with nothing selected there is no install button"
-        );
-        app.st.gaming.selected = vec!["gamemode".into()];
         let (_, hits) = app.render(Surface::Settings, 960, 620);
-        assert!(hits.iter().any(|(_, a)| matches!(a, Action::GamingPrepare)));
-        assert!(!hits.iter().any(|(_, a)| matches!(a, Action::GamingInstall)));
-        app.st.gaming.confirm = true;
+        assert!(hits.iter().any(|(_, a)| matches!(a, Action::GamingInstall(0))));
+        assert!(hits.iter().any(|(_, a)| matches!(a, Action::GamingInstall(1))));
+        assert!(!hits.iter().any(|(_, a)| matches!(a, Action::GamingInstall(2))));
+        assert!(!hits.iter().any(|(_, a)| matches!(a, Action::GamingConfirmInstall)));
+        // Installing one component hides the other Install buttons.
+        app.st.gaming.installing = Some("steam".into());
         let (_, hits) = app.render(Surface::Settings, 960, 620);
-        assert!(hits.iter().any(|(_, a)| matches!(a, Action::GamingInstall)));
-        assert!(hits.iter().any(|(_, a)| matches!(a, Action::GamingCancel)));
+        assert!(!hits.iter().any(|(_, a)| matches!(a, Action::GamingInstall(_))));
+        // A failed install offers Retry on its own row.
+        app.st.gaming.installing = None;
+        app.st.gaming.failed = vec![("steam".into(), "No internet".into())];
+        let (_, hits) = app.render(Surface::Settings, 960, 620);
+        assert!(hits.iter().any(|(_, a)| matches!(a, Action::GamingInstall(0))));
+        // A Debian system component opens the confirmation card first.
+        app.st.gaming.confirm = Some("gamemode".into());
+        let (_, hits) = app.render(Surface::Settings, 960, 620);
+        assert!(hits.iter().any(|(_, a)| matches!(a, Action::GamingConfirmInstall)));
+        assert!(hits.iter().any(|(_, a)| matches!(a, Action::GamingConfirmCancel)));
+        assert!(!hits.iter().any(|(_, a)| matches!(a, Action::GamingInstall(_))));
+        // Installed rows show their state instead of an Install button.
+        app.st.gaming.confirm = None;
+        app.st.gaming.failed.clear();
+        if let Some(report) = app.st.gaming.report.as_mut() {
+            report.components[0].installed = true;
+        }
+        let (_, hits) = app.render(Surface::Settings, 960, 620);
+        assert!(!hits.iter().any(|(_, a)| matches!(a, Action::GamingInstall(0))));
+        assert!(hits.iter().any(|(_, a)| matches!(a, Action::GamingInstall(1))));
 
         // Sign in: the live USB checkbox cannot be toggled; an installed
         // system with the greeter can.

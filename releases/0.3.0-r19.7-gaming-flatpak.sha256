@@ -1,0 +1,99 @@
+58b967cb8024f25b952b201a79e48f442ee8270fc132f36b3f4f6e038ef56a6c  reawakening-os-0.3.0-r19.7-amd64.iso
+
+Reawakening OS 0.3.0-r19.7 - Gaming through Flathub, per-app states and sign-in
+checks (test candidate).
+
+Root cause: r19.5's reawakening-gaming helper installed Steam from Debian
+(steam-installer, which enabled i386 and pulled 32-bit apt packages) and Lutris
+from Debian through pkexec and apt. Flathub apps also went through pkexec, so
+installs were slow and unreliable, asked for a password even for Flatpak apps,
+and the Gaming page had no real per-app state or Retry. The page also implied
+32-bit support is required for every game.
+
+Changes: Steam (com.valvesoftware.Steam), Lutris (net.lutris.Lutris), Heroic
+Games Launcher (com.heroicgameslauncher.hgl) and ProtonUp-Qt
+(net.davidotek.pupgui2) now install from Flathub with
+flatpak install -y --system --noninteractive flathub as the normal user, using
+the same Flatpak polkit rule as the App Store (no password prompt). GameMode,
+MangoHud, Gamescope (Unavailable in Debian 13) and Mesa Vulkan drivers remain
+Debian 13 components installed after a confirmation card through pkexec and the
+password dialog. The helper never enables i386. Each row shows Not installed,
+Installing with progress, Installed, Failed with the error and Retry, or
+Unavailable with the reason, read from flatpak list and dpkg-query; Settings
+rescans on reopen and after each install, and the launcher reloads after a
+successful install. The 64-bit wording now explains that most games are 64-bit
+and only some apps and older Windows games may need extra 32-bit compatibility.
+Automatic sign-in code is unchanged and was checked again. No boot menu,
+kernel, kernel parameter, Safe Graphics, Calamares, Debian base, taskbar,
+workspace, appearance or r19.6 portal fix was changed. No gaming app is in the
+ISO by default.
+
+Verified in QEMU (UEFI, 2 GB RAM, 1280x800; TCG only, no physical hardware):
+- Live r19.7 ISO: boots straight to the desktop as refurb; Settings -> Sign in
+  shows On (default), "live USB: always on", and clicking the checkbox does
+  nothing (no dialog, stays checked).
+- Full Calamares install (16 GiB disk, account testuser/refurb1234, automatic
+  login box unticked): first boot goes straight to the desktop.
+- Gaming baseline: 64-bit wording, Flathub group without password, Debian group
+  with administrator password, Gamescope Unavailable, Vulkan warning.
+- Steam via GUI: no password; Installing with progress; a failed attempt
+  against the incomplete local test repo showed Failed + Retry + error; after
+  the test repo was fixed, Installed + launcher footer. Launch found the entry
+  in the launcher; Steam opened (wrapper showed no-i386-compat and
+  no-input-dev-perms because the VM has no active GL driver) and reached its
+  sign-in screen under software rendering; closed cleanly.
+- Lutris via GUI: no password; Installing with progress; Installed + launcher
+  footer; launcher entry found and opened Lutris' first-run window; closed
+  cleanly.
+- GameMode: confirmation card, Cancel unchanged, wrong password rejected,
+  correct password installed gamemode 1.8.2-2. MangoHud 0.7.2-2 and
+  mesa-vulkan-drivers 25.0.7-2+deb13u1 installed through the same flow.
+  dpkg --print-foreign-architectures is empty.
+- Flatpak file chooser (r19.6 fix): Lutris Add local game -> Executable ...
+  opened the portal GTK chooser; /usr/bin/true returned a document-portal path;
+  cancelled without saving a game.
+- Reboot persistence: Steam, Lutris, GameMode, MangoHud and Vulkan stayed
+  Installed; Heroic/ProtonUp Not installed; Gamescope Unavailable.
+- Automatic sign-in: default On; wrong password and Cancel left it On; correct
+  password turned it Off; reboot showed the graphical greeter; testuser login
+  reached the normal desktop (wallpaper/taskbar unchanged); re-enable with
+  password; reboot went straight to the desktop. Setting persisted across
+  reboot.
+- Removal via App Store: Steam and Lutris uninstalled with the store's
+  confirmation; launcher listed 23 apps with no Steam/Lutris entries; Settings
+  -> Gaming showed Steam/Lutris Not installed and GameMode/MangoHud/Vulkan
+  Installed.
+- Automated: cargo test 102 passed, 0 failed; scripts/check-config.sh all
+  passed; helper chroot tests passed; ISO verify_iso passed.
+- Process check: no reawakening-gaming, apt, dpkg, pkexec, Steam or Lutris
+  process remained. Flatpak's standard flatpak-system-helper stayed active
+  idle; gnome-software stayed after its window closed until terminated (both
+  pre-existing App Store/Flatpak services).
+
+Not verified / limitations:
+- Physical hardware; hardware-accelerated Steam and GPU/Vulkan rendering; the
+  VM has no active GL driver, so Steam showed no-i386-compat and
+  no-input-dev-perms and used software rendering.
+- Flathub downloads in the TCG guest were too slow. The installed-system test
+  temporarily pointed the guest's flathub remote at a local signed Flatpak test
+  repo on the build host (Steam, Lutris, Popsicle and runtimes), with a test
+  key imported in the guest. The shipped ISO keeps the normal Flathub remote
+  and key. The test repo initially lacked summary.idx, which kept App Store on
+  a spinner; adding summary.idx/summary.idx.sig fixed the test VM only.
+- Heroic and ProtonUp-Qt were not individually installed/launched (same helper
+  path, covered by tests).
+- App Store install was not re-driven; the store was used for removal.
+- In-game GameMode/MangoHud/Vulkan effects were not exercised; packages and
+  state were verified.
+- Minor wording: the footer for Debian system components uses the same "now in
+  the application launcher" sentence as apps, although those components have
+  no launcher entry.
+
+ISO: reawakening-os-0.3.0-r19.7-amd64.iso, 1,413,529,600 bytes.
+SHA256: 58b967cb8024f25b952b201a79e48f442ee8270fc132f36b3f4f6e038ef56a6c.
+
+No in-place upgrade: the installer erases the chosen disk. Back up first.
+r19.6 stays published for rollback. This is a test candidate, not a stable
+release; physical testing and owner acceptance come first.
+
+See docs/round-19-7.md.

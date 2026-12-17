@@ -4,7 +4,7 @@
 
 A small, quick, browser-first operating system for computers that modern systems
 have left behind: dual-core, 2 GB of RAM, an old integrated GPU, a spinning disk.
-Version **0.3.0** (candidate r19.6; known-good r19.5) — dark by default, with a bootable ISO that
+Version **0.3.0** (candidate r19.7; known-good r19.6) — dark by default, with a bootable ISO that
 installs with the Calamares graphical installer and ships the Reawakening
 wallpapers.
 
@@ -49,7 +49,24 @@ icons, its own font, its own interaction model — running on top of the tiny
   booted as well. So the ordinary configuration is not definitively broken, the
   serial console is ruled out, and the earlier stops are still unexplained.
   ACPI `AE_ALREADY_EXISTS` lines print on those successful boots.
-- `reawakening-os-0.3.0-r19.6-amd64.iso` is the **current candidate**
+- `reawakening-os-0.3.0-r19.7-amd64.iso` is the **current candidate**
+  (`v0.3.0-r19.7`, prerelease; 1,413,529,600 bytes, sha256
+  `58b967cb8024f25b952b201a79e48f442ee8270fc132f36b3f4f6e038ef56a6c`). It is
+  r19.6 plus a Gaming setup fix and no boot-menu, kernel, kernel-parameter,
+  Safe Graphics, installer, Debian base, taskbar, workspace, appearance or
+  portal change: Steam and Lutris now come from Flathub (no password prompt,
+  same Flatpak path as the App Store), GameMode/MangoHud/Vulkan drivers stay
+  Debian 13 system components with the password dialog, the helper never
+  enables i386, each row shows its real state (Not installed, Installing,
+  Installed, Failed with Retry, Unavailable) and refreshes on reopen and after
+  installs, the 64-bit wording is accurate, and the automatic sign-in workflow
+  was checked again end to end (wrong password unchanged, off shows the
+  graphical greeter, re-enable and reboots work, live USB stays locked on).
+  Verified in QEMU only, with a test-only local Flatpak repository for the
+  Steam/Lutris downloads. **No in-place upgrade** — the installer erases the
+  disk. See `docs/round-19-7.md`.
+- `reawakening-os-0.3.0-r19.6-amd64.iso` is the **previous candidate and
+  rollback**
   (`v0.3.0-r19.6`, prerelease; 1,413,529,600 bytes, sha256
   `eb9b50328a7b30171f044cae68143e5edf31caa935a486da2292c6b514052ba0`). It is
   r19.5 plus one shared system-level fix and no boot-menu, kernel,
@@ -62,8 +79,7 @@ icons, its own font, its own interaction model — running on top of the tiny
   stick; native apps and the file manager are unchanged. No new package and no
   broad Flatpak permission. Verified in QEMU only. **No in-place upgrade** — the
   installer erases the disk. See `docs/round-19-6.md`.
-- `reawakening-os-0.3.0-r19.5-amd64.iso` is the **previous candidate and
-  rollback**
+- `reawakening-os-0.3.0-r19.5-amd64.iso` is an **earlier candidate**
   (`v0.3.0-r19.5`, prerelease; 1,413,529,600 bytes, sha256
   `fcf58991283030732eb078f5be551c18d130d699d37b9babb0f032d9e8ab6611`). It is
   r19.4 plus five usability changes and no boot-menu, kernel, kernel-parameter,

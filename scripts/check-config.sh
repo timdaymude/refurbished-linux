@@ -1226,6 +1226,20 @@ if grep -q 'WLR_RENDERER=${WLR_RENDERER:-unset}' "$INC/usr/lib/refurb/refurb-dia
 else
     err "refurb-diag does not record the software-fallback state"
 fi
+# The marker must not live only in XDG_RUNTIME_DIR: logind removes that
+# directory when the failed login session ends, so the next tty1 automatic
+# login would not see it and would repeat the failed start faster than a user
+# can read the recovery message. /run/refurb is a tmpfs directory created by
+# tmpfiles.d at boot, so it survives later logins and is empty after a reboot.
+if grep -q 'd /run/refurb 1777 root root -' "$INC/usr/lib/tmpfiles.d/refurb-session.conf" && \
+   grep -q 'recovery_dir=${REFURB_RECOVERY_DIR:-/run/refurb}' "$COMP" && \
+   grep -q 'session-failed-$uid' "$COMP" && \
+   grep -q '/run/refurb/session-failed-' "$PROFILE" && \
+   grep -q 'recovery marker survives removal of the runtime directory' "$ROOT/scripts/session-compositor-test.sh"; then
+    ok "the recovery marker lives in /run/refurb across logins and resets at reboot"
+else
+    err "the recovery marker can disappear with the runtime directory and loop tty1 autologin"
+fi
 if [ "$fail" -eq 0 ]; then
     echo ""
     echo "check-config: all checks passed"

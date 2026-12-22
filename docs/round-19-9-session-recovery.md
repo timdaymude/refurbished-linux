@@ -15,11 +15,13 @@ replace labwc or redesign the desktop.
 | --- | --- |
 | `distro/config/includes.chroot/usr/lib/refurb/session-compositor` (new) | Runs labwc in the foreground with hardware GL first. If labwc exits with an error inside the startup window (20 s), it logs the failure and its output, writes bounded graphics facts, and retries **once** with `WLR_RENDERER=pixman`. No third attempt. Clean exit (status 0) ends the session without a retry. A failure after the startup window is not retried. |
 | `usr/lib/refurb/session-launch` | The final line is now `exec /usr/lib/refurb/session-compositor` instead of `exec labwc`. Audio setup is unchanged. |
-| `etc/profile.d/zz-refurb-desktop.sh` | Before starting the desktop, it checks for the recovery marker in the runtime directory. If the marker exists, it stays in the tty1 login shell and prints the log path and the recovery commands. This stops automatic login from repeating a failed start. |
+| `etc/profile.d/zz-refurb-desktop.sh` | Before starting the desktop, it checks for the recovery marker in `/run/refurb/session-failed-<uid>` (and the older runtime-directory location). If a marker exists, it stays in the tty1 login shell and prints the log path and the recovery commands. This stops automatic login from repeating a failed start. |
+| `usr/lib/tmpfiles.d/refurb-session.conf` (new) | Creates `/run/refurb` with mode 1777 at boot, so the desktop account can write its marker. |
 | `usr/lib/refurb/refurb-diag` | `44-renderer.sh` also records `WLR_RENDERER` and whether the recovery marker exists. The existing `60-session-log.sh` already includes the compositor output in `session.log`. |
 | `hooks/normal/0500-session.hook.chroot` | Makes `session-compositor` executable (0755) in the image. |
 | `scripts/check-config.sh` | Static checks for the first-attempt path, the one pixman retry, the clean-exit rule, no automatic reboot or watchdog, the wlroots pixman check, the recovery marker and console steps, the unchanged shell autostart, and the diagnostics. |
-| `scripts/session-compositor-test.sh` (new) | Stub-compositor tests for the retry rules. |
+| `scripts/session-compositor-test.sh` (new) | Stub-compositor tests for the retry rules and for marker lifetime across removal of the runtime directory. |
+| `scripts/qemu-iso-test.py` (new) | Test-only QEMU harness for live UEFI, live BIOS, Safe Graphics and installed-disk boot checks. Not shipped in the ISO. |
 
 `etc/xdg/labwc/autostart` is unchanged. The Rust shell (`refurb-shell`) is
 still started by `shell-supervisor` from labwc's autostart in both rendering
@@ -46,10 +48,12 @@ renderer. No Rust source file changed.
    If attempt 2 exits with an error during the startup window, no further
    attempt is made.
 7. Both attempts failed during startup: a marker
-   `$XDG_RUNTIME_DIR/refurb-session-failed` is written. The console shows the log
-   path and three commands: `refurb-session` (try again), `refurb-diag` (collect
-   logs), `reboot`. The marker lives in the runtime directory, so it is gone
-   after a reboot. A new start removes it first.
+   `/run/refurb/session-failed-<uid>` is written (with a fallback in
+   `$XDG_RUNTIME_DIR/refurb-session-failed` if `/run/refurb` cannot be written).
+   The console shows the log path and three commands: `refurb-session` (try
+   again), `refurb-diag` (collect logs), `reboot`. `/run` is cleared at reboot,
+   and the marker does not vanish when the failed login session ends (logind
+   removes `/run/user/<uid>` at that point). A new start removes it first.
 8. On the next tty1 automatic login, the profile hook sees the marker, prints the
    same short message and returns to the interactive login shell. The desktop
    start does not repeat, so there is no automatic login loop. From that shell
@@ -80,12 +84,12 @@ result:
 
 ## Tests run here (simulated, not physical)
 
-All tests use this cloud workspace. No ISO exists here, so QEMU boot tests were
-not available. Results are from scripts and stubs, not a real GPU or labwc.
+Results below are from scripts, stubs, a Debian 13 labwc/wlroots probe and QEMU,
+not from physical hardware with a real GPU.
 
 | Test | Result |
 | --- | --- |
-| `sh scripts/session-compositor-test.sh` | 7 passed, 0 failed: normal hardware start; startup failure then pixman success; repeated failure stops at 2 attempts with marker and recovery text; unsupported pixman skips retry; post-window failure is not retried; clean shutdown is not retried; manual retry clears the marker. |
+| `sh scripts/session-compositor-test.sh` | 8 passed, 0 failed: normal hardware start; startup failure then pixman success; repeated failure stops at 2 attempts with marker and recovery text; marker survives removal of the runtime directory; unsupported pixman skips retry; post-window failure is not retried; clean shutdown is not retried; manual retry clears the marker. |
 | `sh scripts/check-config.sh` | All checks passed, including the new r19.9 group. |
 | `cargo test` in `shell/refurb-shell` | 107 passed, 0 failed. No Rust file changed. |
 
@@ -114,5 +118,5 @@ Pavilion and the older gaming desktop.
 ## Rollback
 
 Revert this round's commit on `refurb/19.9-boot-compat`; r19.8 (`05543a4`) and
-the r19.7 release stay untouched. The recovery marker is in the runtime
-directory and disappears at reboot.
+the r19.7 release stay untouched. The recovery marker is under `/run/refurb`
+and is cleared at reboot.

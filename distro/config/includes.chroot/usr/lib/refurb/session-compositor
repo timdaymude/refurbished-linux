@@ -8,19 +8,26 @@
 # retried. A compositor that ran longer than the window is not retried here.
 #
 # When both attempts fail, the user gets a text console with the log path and
-# the recovery commands. A marker in XDG_RUNTIME_DIR stops tty1 autologin from
-# starting the same broken session again. It disappears at the next boot and
-# is cleared by the next start.
+# the recovery commands. A marker in /run/refurb stops tty1 autologin from
+# starting the same broken session again. /run is cleared at reboot, and the
+# marker survives the end of the login session; a marker in XDG_RUNTIME_DIR
+# would be removed with that directory before the next automatic login reads
+# it. The marker is cleared by the next start.
 set -u
 
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
 runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+uid=$(id -u)
 state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/refurb
 mkdir -p "$state_dir" 2>/dev/null || state_dir=$runtime
 log="$state_dir/session.log"
-marker="$runtime/refurb-session-failed"
+# /run/refurb is created by tmpfiles.d at boot with mode 1777. The fallback
+# location only covers a system where that directory could not be created.
+recovery_dir=${REFURB_RECOVERY_DIR:-/run/refurb}
+marker="$recovery_dir/session-failed-$uid"
+fallback_marker="$runtime/refurb-session-failed"
 
 # Test hooks: a stub compositor and a short startup window. The defaults are
 # the real labwc and 20 seconds.
@@ -28,8 +35,8 @@ labwc_cmd=${REFURB_LABWC:-labwc}
 window=${REFURB_STARTUP_WINDOW:-20}
 case "$window" in ''|*[!0-9]*) window=20 ;; esac
 
-# A new start, automatic or manual (`refurb-session`), clears the old marker.
-rm -f "$marker" 2>/dev/null || true
+# A new start, automatic or manual (`refurb-session`), clears the old markers.
+rm -f "$marker" "$fallback_marker" 2>/dev/null || true
 
 log_line() {
     printf '%s %s\n' "$(date -Is 2>/dev/null || echo now)" "$*" >>"$log" 2>/dev/null || true
@@ -105,16 +112,24 @@ run_attempt() {
     log_line "compositor attempt $attempt/2 exited with status $attempt_status after ${elapsed}s (renderer: $renderer)"
 }
 
-# Both attempts failed during startup: leave a text console, not a loop.
+# Compositor startup failed for good: leave a text console, not a loop.
 recover() {
     log_failure_facts
     trim_log
-    log_line "both compositor attempts failed during startup; leaving a text console"
-    if ! : >"$marker" 2>/dev/null; then
-        log_line "warning: could not write the recovery marker $marker"
+    log_line "compositor startup failed; leaving a text console (status $attempt_status)"
+    saved=""
+    if : >"$marker" 2>/dev/null; then
+        saved=$marker
+    elif : >"$fallback_marker" 2>/dev/null; then
+        saved=$fallback_marker
+    fi
+    if [ -n "$saved" ]; then
+        log_line "recovery marker written: $saved"
+    else
+        log_line "warning: could not write a recovery marker"
     fi
     printf '\nReawakening OS could not start the desktop.\n'
-    printf 'The session tried hardware graphics and software rendering once each.\n'
+    printf 'The session tried hardware graphics and, when available, software rendering once.\n'
     printf 'Diagnostic log: %s\n' "$log"
     printf 'Type "refurb-session" to try again, "refurb-diag" to collect logs, or "reboot".\n\n'
 }

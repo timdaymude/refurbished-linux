@@ -1,0 +1,30 @@
+name: r199-fix-apply
+on:
+  push:
+    branches:
+      - refurb/19.9-boot-compat
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    if: contains(github.event.head_commit.message, 'Temporary fix payload')
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Fix the compressed payload tail
+        run: |
+          set -euo pipefail
+          python3 - <<'PY2'
+          from pathlib import Path
+          p = Path('.github/workflows/r199-apply-docs.yml')
+          s = p.read_text()
+          old = 'l7b/B33twPUAUAAA\n        run:'
+          assert s.count(old) == 1
+          p.write_text(s.replace(old, 'l7b/B33twPUAUAAAYzu2\n        run:'))
+          PY2
+          git add .github/workflows/r199-apply-docs.yml
+          git rm -q .github/workflows/r199-fix-apply.yml
+          git -c user.name=timdaymude -c user.email=timdaymude@gmail.com commit -q -m "Temporary apply r19.9 docs fix payload"
+          git push origin HEAD:refs/heads/refurb/19.9-boot-compat

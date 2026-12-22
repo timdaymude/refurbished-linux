@@ -29,11 +29,15 @@ esac
 [ -x /usr/bin/refurb-session ] || return 0
 
 # Automatic login must not repeat a desktop start that already failed twice.
-# session-compositor leaves this marker in the runtime directory when hardware
-# GL and the software renderer both failed during startup. Staying in this
-# login shell gives the user a text console with the recovery commands.
+# session-compositor leaves a marker under /run/refurb when hardware GL and
+# the software renderer both failed during startup. /run survives the end of
+# this login session and is cleared at reboot, so the next automatic login on
+# tty1 sees the marker. A runtime-directory marker is also checked as the
+# fallback location. Staying in this login shell gives the user a text console
+# with the recovery commands.
 runtime="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
-if [ -e "$runtime/refurb-session-failed" ]; then
+if [ -e "/run/refurb/session-failed-$(id -u)" ] || \
+   [ -e "$runtime/refurb-session-failed" ]; then
     printf '\nReawakening OS could not start the desktop.\n'
     printf 'Diagnostic log: %s/refurb/session.log\n' "${XDG_STATE_HOME:-$HOME/.local/state}"
     printf 'Type "refurb-session" to try again, "refurb-diag" to collect logs, or "reboot".\n\n'

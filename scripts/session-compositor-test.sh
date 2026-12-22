@@ -40,8 +40,8 @@ chmod +x "$TMP/labwc"
 
 # Start one case with a clean home, runtime directory and plan.
 case_start() {
-    rm -rf "$TMP/home" "$TMP/run" "$TMP/state"
-    mkdir -p "$TMP/home" "$TMP/run" "$TMP/state"
+    rm -rf "$TMP/home" "$TMP/run" "$TMP/state" "$TMP/recovery"
+    mkdir -p "$TMP/home" "$TMP/run" "$TMP/state" "$TMP/recovery"
     : >"$TMP/attempts"
     printf '%s\n' "$@" >"$TMP/plan"
     OUT="$TMP/out"
@@ -53,6 +53,7 @@ run_comp() {
     XDG_SESSION_TYPE=wayland WLR_RENDERER_ALLOW_SOFTWARE=1 \
     ATTEMPTS="$TMP/attempts" PLAN="$TMP/plan" \
     REFURB_LABWC="$TMP/labwc" \
+    REFURB_RECOVERY_DIR="${RECOVERY:-$TMP/recovery}" \
     REFURB_STARTUP_WINDOW="${WINDOW:-1}" \
     REFURB_WLROOTS_LIB="${WLROOTS:-$TMP/libwlroots-pixman.so}" \
     sh "$COMP" >"$OUT" 2>&1
@@ -60,7 +61,7 @@ run_comp() {
 }
 
 attempts() { cat "$TMP/attempts" 2>/dev/null; }
-marker()   { [ -e "$TMP/run/refurb-session-failed" ]; }
+marker()   { [ -e "$TMP/recovery/session-failed-$(id -u)" ]; }
 log()      { cat "$TMP/state/refurb/session.log" 2>/dev/null; }
 attempt_count() { grep -c . "$TMP/attempts" 2>/dev/null || true; }
 
@@ -94,10 +95,25 @@ if [ "$STATUS" -ne 0 ] && [ "$(attempt_count)" = 2 ] && \
    [ "$(attempts | tr '\n' ' ')" = "hardware pixman " ] && marker && \
    grep -q 'could not start the desktop' "$OUT" && \
    grep -q 'refurb-session' "$OUT" && grep -q 'refurb-diag' "$OUT" && \
-   log | grep -q 'both compositor attempts failed during startup'; then
+   log | grep -q 'compositor startup failed; leaving a text console'; then
     ok "repeated failure stops after two attempts, writes the marker and gives recovery steps"
 else
     bad "repeated failure (status=$STATUS attempts=$(attempts | tr '\n' ' '))"
+fi
+
+# 3b. The marker must survive the removal of XDG_RUNTIME_DIR. logind removes
+# /run/user/<uid> when the failed login session ends, before the next tty1
+# automatic login runs; a marker stored there would vanish and the machine
+# would repeat the failed start faster than a user could read the message.
+if marker; then
+    rm -rf "$TMP/run"/*
+    if marker; then
+        ok "the recovery marker survives removal of the runtime directory"
+    else
+        bad "the recovery marker disappears with XDG_RUNTIME_DIR"
+    fi
+else
+    bad "no marker to test across runtime-directory removal"
 fi
 
 # 4. No pixman renderer in the installed wlroots: no retry, recovery written.

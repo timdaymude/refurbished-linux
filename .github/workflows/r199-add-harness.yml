@@ -1,0 +1,95 @@
+name: r199-add-harness
+on:
+  push:
+    branches:
+      - refurb/19.9-boot-compat
+permissions:
+  contents: write
+jobs:
+  add:
+    runs-on: ubuntu-latest
+    if: contains(github.event.head_commit.message, 'add the QEMU ISO harness')
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Add the QEMU ISO harness
+        env:
+          HARNESS_B64: |
+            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
+        run: |
+          set -euo pipefail
+          python3 - <<'PY2'
+          import base64, gzip, os, pathlib
+          pathlib.Path('scripts/qemu-iso-test.py').write_bytes(
+              gzip.decompress(base64.b64decode(os.environ['HARNESS_B64'])))
+          PY2
+          chmod +x scripts/qemu-iso-test.py
+          git add scripts/qemu-iso-test.py
+          git rm -q .github/workflows/r199-add-harness.yml
+          git -c user.name=timdaymude -c user.email=timdaymude@gmail.com commit -q -m "r19.9: add the QEMU ISO harness (test-only, wait for the desktop)"
+          git push origin HEAD:refs/heads/refurb/19.9-boot-compat

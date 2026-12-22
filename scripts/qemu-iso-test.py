@@ -251,7 +251,7 @@ def start_serial(vm, tag):
     except Err:
         pass
     send_text(vm, cmd)
-    if vm.ser.wait(r"login:\s*", 25):
+    if vm.ser.wait(r"login:\s*", 30):
         return True
     print(f"{tag}: tty2 did not start the serial getty; trying the desktop terminal", flush=True)
     vm.mon.cmd("sendkey ctrl-alt-f1", 3.0)
@@ -261,7 +261,12 @@ def start_serial(vm, tag):
     except Err:
         pass
     send_text(vm, cmd)
-    return vm.ser.wait(r"login:\s*", 30)
+    ok = vm.ser.wait(r"login:\s*", 30)
+    try:
+        vm.shot(f"{tag}-terminal-after.png")
+    except Err:
+        pass
+    return ok
 
 
 def login(vm, tag, timeout=900):
@@ -270,6 +275,7 @@ def login(vm, tag, timeout=900):
         end = time.time() + timeout
         n = 0
         got = False
+        booted_at = None
         while time.time() < end:
             if vm.p.poll() is not None:
                 try:
@@ -285,7 +291,15 @@ def login(vm, tag, timeout=900):
                 time.sleep(10)
                 continue
             print(f"{tag}: waiting, screen={st}", flush=True)
-            if st["nonblack"] >= 0.20 and st["colors"] >= 12:
+            if booted_at is None and "reawakening: kernel and initrd read" in ser.text():
+                booted_at = time.time()
+            # The GRUB menu is also a bright, coloured screen. Only call the
+            # screen a desktop after the kernel has started and the image is
+            # clearly different from the menu (a full wallpaper and many
+            # colours).
+            started = time.time() - (end - timeout)
+            booted = started >= 25 and (booted_at is None or time.time() - booted_at >= 5)
+            if booted and st["nonblack"] >= 0.55 and st["colors"] >= 50:
                 print(f"{tag}: desktop is on screen; starting a serial getty", flush=True)
                 if start_serial(vm, tag):
                     got = True
@@ -445,7 +459,7 @@ def run_install(iso, outdir):
             if vm2.p.poll() is not None:
                 raise Err("installed QEMU exited before the desktop")
             st = vm2.shot("installed-desktop.png")
-            if st["nonblack"] >= 0.20 and st["colors"] >= 12:
+            if st["nonblack"] >= 0.55 and st["colors"] >= 50:
                 stable = stable + 1 if last and abs(st["nonblack"] - last["nonblack"]) < 0.05 else 0
                 last = st
                 if stable >= 1:

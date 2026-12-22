@@ -40,6 +40,16 @@ icons, its own font, its own interaction model — running on top of the tiny
 
 ## Status: read this before trusting anything
 
+**r19.8 development (no ISO yet):** branch `refurb/19.8-usability` carries the
+r19.8 usability work on top of r19.7: Gaming is Debian-first again (Steam
+`steam-installer`, Lutris, GameMode, MangoHud and Mesa Vulkan from Debian 13;
+Heroic Games Launcher and ProtonUp-Qt are the Flathub fallbacks), the Settings
+window can be dragged by its titlebar, the taskbar is taller with larger icons,
+a power menu button sits at the far left, and the workspace indicators are an
+animated oval plus circles of fixed group width. `cargo test` (107 passed) and
+`scripts/check-config.sh` pass. No ISO was rebuilt; r19.7 stays the current
+candidate and fallback. See `docs/round-19-8.md`.
+
 **Verified**
 
 - **The ordinary boot works on Larry (owner, physical hardware).** r19.1's

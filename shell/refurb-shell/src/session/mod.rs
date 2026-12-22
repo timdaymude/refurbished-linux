@@ -309,6 +309,11 @@ pub struct Session {
     /// `workspaces.revision` the bar was last given, so a burst of protocol
     /// events costs one repaint instead of one per event.
     workspaces_seen: u64,
+    /// Workspace indicator animation: start position, target position and when
+    /// it began. The bar redraws while this is running.
+    ws_from: f32,
+    ws_to: f32,
+    ws_anim: Option<Instant>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     pointer_focus: Option<Surface>,
@@ -332,6 +337,8 @@ pub struct Session {
     /// The card height the click map was last built for (the surface itself is
     /// full-screen; see `sync_panels`).
     quick_card_height: u32,
+    /// Whether the power menu currently holds the keyboard focus.
+    power_keys: bool,
     /// Whether the power confirmation currently holds the keyboard focus.
     dialog_keys: bool,
     /// How the desktop is holding the keyboard, if at all. See `DeskKeys`.
@@ -482,6 +489,9 @@ pub fn run() -> Result<(), String> {
         toplevels: Vec::new(),
         workspaces,
         workspaces_seen: 0,
+        ws_from: 0.0,
+        ws_to: 0.0,
+        ws_anim: None,
         tx,
         rx,
         pointer_focus: None,
@@ -495,6 +505,7 @@ pub fn run() -> Result<(), String> {
         controls_touched: None,
         quick_keys: false,
         quick_card_height: 0,
+        power_keys: false,
         dialog_keys: false,
                     desk_keys: DeskKeys::Off,
         panel_keys: false,
@@ -702,11 +713,32 @@ impl Session {
                     zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
                 );
             }
+            Surface::PowerMenu => {
+                // Same full-output transparent overlay as the quick panel: a
+                // click outside the small card lands here and closes the menu.
+                width = 0;
+                height = 0;
+                surface.set_anchor(
+                    zwlr_layer_surface_v1::Anchor::Top
+                        | zwlr_layer_surface_v1::Anchor::Bottom
+                        | zwlr_layer_surface_v1::Anchor::Left
+                        | zwlr_layer_surface_v1::Anchor::Right,
+                );
+                surface.set_size(0, 0);
+                surface.set_exclusive_zone(0);
+                exclusive_keys = true;
+                surface.set_keyboard_interactivity(
+                    zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive,
+                );
+            }
             _ => return,
         }
         wl.commit();
         if matches!(id, Surface::Quick) {
             self.quick_keys = exclusive_keys;
+        }
+        if matches!(id, Surface::PowerMenu) {
+            self.power_keys = exclusive_keys;
         }
         if matches!(id, Surface::Dialog) {
             self.dialog_keys = exclusive_keys;
@@ -833,6 +865,18 @@ impl Session {
             self.close_surface(Surface::Quick);
         }
 
+        if self.app.st.power_open {
+            match self.entry_index(Surface::PowerMenu) {
+                Some(_) => {
+                    self.redraw(Surface::PowerMenu);
+                }
+                None => self.open_layer(Surface::PowerMenu),
+            }
+        } else {
+            self.power_keys = false;
+            self.close_surface(Surface::PowerMenu);
+        }
+
         if self.app.st.confirm.is_some() {
             match self.entry_index(Surface::Dialog) {
                 Some(idx) => {
@@ -875,6 +919,7 @@ impl Session {
         // active window explicitly is one request and always works.
         let panel_keys = self.app.st.launcher_open
             || self.app.st.quick_open
+            || self.app.st.power_open
             || self.app.st.confirm.is_some();
         if self.panel_keys && !panel_keys && !self.launching {
             self.refocus_active_toplevel();
@@ -1297,6 +1342,7 @@ impl Session {
                 self.app.st.picking = false;
                 self.app.st.launcher_menu = None;
                 self.app.st.quick_open = false;
+                self.app.st.power_open = false;
                 self.app.st.focus = Focus::Launcher;
                 self.app.st.query.clear();
                 self.app.st.launcher_scroll = 0;
@@ -1459,6 +1505,7 @@ impl Session {
                 self.app.st.launcher_open = true;
                 self.app.st.launcher_menu = None;
                 self.app.st.quick_open = false;
+                self.app.st.power_open = false;
                 self.app.st.focus = Focus::Launcher;
                 self.app.st.query.clear();
                 self.app.st.launcher_scroll = 0;
@@ -1603,7 +1650,19 @@ impl Session {
                 desk::refresh(&mut self.app.st.desk, true);
                 self.app.st.desk.say("Desktop refreshed");
             }
+            Action::PowerMenuToggle => {
+                self.app.st.power_open = !self.app.st.power_open;
+                if self.app.st.power_open {
+                    self.app.st.quick_open = false;
+                    self.app.st.launcher_open = false;
+                }
+            }
+            Action::PowerMenuClose => self.app.st.power_open = false,
+            // The actual move is started in on_pointer_button, where the
+            // button-press serial is available; nothing to do in dispatch.
+            Action::WindowDrag => {}
             Action::QuickToggle => {
+                self.app.st.power_open = false;
                 self.app.st.quick_open = !self.app.st.quick_open;
                 if !self.app.st.quick_open {
                     self.app.st.wifi.open = false;
@@ -1627,6 +1686,7 @@ impl Session {
                 }
             }
             Action::WifiList => {
+                self.app.st.power_open = false;
                 self.app.st.quick_open = true;
                 self.app.st.wifi.open = !self.app.st.wifi.open;
                 self.app.st.bt.open = false;
@@ -1781,6 +1841,7 @@ impl Session {
             Action::WindowOpen(kind) => {
                 self.app.st.window = Some(kind);
                 self.app.st.quick_open = false;
+                self.app.st.power_open = false;
                 self.app.st.launcher_open = false;
                 match kind {
                     WindowKind::Settings => {
@@ -1827,6 +1888,7 @@ impl Session {
                 self.app.st.settings.section = section;
                 self.app.st.window = Some(WindowKind::Settings);
                 self.app.st.quick_open = false;
+                self.app.st.power_open = false;
                 if section == Section::Display {
                     self.spawn_displays();
                 }
@@ -2245,6 +2307,7 @@ impl Session {
                 self.app.st.confirm = Some(action);
                 self.app.st.confirm_danger = false;
                 self.app.st.quick_open = false;
+                self.app.st.power_open = false;
                 self.app.st.launcher_open = false;
                 self.app.st.wifi.open = false;
                 self.app.st.bt.open = false;
@@ -2266,6 +2329,7 @@ impl Session {
             }
             Action::Lock => {
                 self.app.st.quick_open = false;
+                self.app.st.power_open = false;
                 self.app.st.launcher_open = false;
                 system::lock_screen();
             }
@@ -2580,9 +2644,18 @@ impl Session {
                         }
                     }
                     match child.wait().ok().and_then(|s| s.code()) {
-                        Some(0) => Ok(format!(
-                            "{name} is installed. It is now in the application launcher."
-                        )),
+                        Some(0) => {
+                            let is_app = gaming::component_def(&id)
+                                .map(|def| def.is_app)
+                                .unwrap_or(true);
+                            if is_app {
+                                Ok(format!(
+                                    "{name} is installed. It is now in the application launcher."
+                                ))
+                            } else {
+                                Ok(format!("{name} is installed."))
+                            }
+                        }
                         Some(126) if source == gaming::Source::Debian => Err(
                             "The password dialog was cancelled. Nothing was installed."
                                 .to_string(),
@@ -3333,6 +3406,12 @@ impl Session {
             }
             return;
         }
+        if self.app.st.power_open {
+            if key == Key::Escape {
+                self.dispatch(Action::PowerMenuClose);
+            }
+            return;
+        }
         match self.app.st.window {
             Some(WindowKind::Settings) => {
                 if key == Key::Escape {
@@ -3474,6 +3553,22 @@ impl Session {
                 self.dispatch(Action::DisplaySelect(index));
                 return;
             }
+        }
+        // A press on the Settings titlebar asks the compositor to move the
+        // window interactively. xdg_toplevel.move needs the seat and the
+        // button-press serial; labwc then follows the pointer until release.
+        if matches!(action, Action::WindowDrag) {
+            if let Some(idx) = self.entry_index(Surface::Settings) {
+                if let Role::Toplevel { toplevel, .. } = &self.surfaces[idx].role {
+                    if let Some(seat) = self.seat.clone() {
+                        // wayland-scanner renames the xdg_toplevel.move request
+                        // because `move` is a Rust keyword.
+                        toplevel._move(&seat, serial);
+                        self.note("settings window: interactive move started".to_string());
+                    }
+                }
+            }
+            return;
         }
         // Sliders carry their own track rect, so the value is taken from the
         // click position and the drag continues from there.
@@ -3682,16 +3777,48 @@ impl Session {
                 occupied[entry.desk] = true;
             }
         }
-        let next = ui::WorkspaceState {
+        let old = self.app.st.workspaces;
+        if old.count == count && old.active == active && old.occupied == occupied {
+            return false;
+        }
+        let mut next = ui::WorkspaceState {
             count,
             active,
             occupied,
+            active_pos: old.active_pos,
         };
-        if self.app.st.workspaces == next {
-            return false;
+        let max = count.max(1).saturating_sub(1) as f32;
+        let target = (active.min(count.saturating_sub(1))) as f32;
+        if old.active != active || old.count != count {
+            // Start the indicator slide from wherever the old oval was.
+            self.ws_from = old.active_pos.clamp(0.0, max.max(old.active_pos));
+            self.ws_to = target;
+            self.ws_anim = Some(Instant::now());
+        } else {
+            next.active_pos = old.active_pos;
         }
         self.app.st.workspaces = next;
         true
+    }
+
+    /// Advance the workspace indicator slide. Runs while `ws_anim` is set; the
+    /// bar is repainted on every step so the old oval shrinks and the new one
+    /// widens while the group keeps its overall width.
+    fn step_workspace_animation(&mut self, now: Instant) {
+        let Some(start) = self.ws_anim else {
+            return;
+        };
+        let elapsed = now.duration_since(start);
+        let total = 160.0_f32;
+        let t = (elapsed.as_secs_f32() * 1000.0 / total).clamp(0.0, 1.0);
+        let eased = t * t * (3.0 - 2.0 * t);
+        let pos = self.ws_from + (self.ws_to - self.ws_from) * eased;
+        let pos = if t >= 1.0 { self.ws_to } else { pos };
+        self.app.st.workspaces.active_pos = pos;
+        if t >= 1.0 {
+            self.ws_anim = None;
+        }
+        self.redraw_bars();
     }
 
     // -- event loop ------------------------------------------------------
@@ -3760,6 +3887,7 @@ impl Session {
         if self.workspaces.revision != self.workspaces_seen && self.refresh_workspaces() {
             self.redraw_bars();
         }
+        self.step_workspace_animation(Instant::now());
         // A grab that outlives its reason is a dead keyboard: if nothing is
         // being renamed, the desktop must not be holding keyboard interactivity
         // for a moment longer than the state that justified it.
@@ -3851,6 +3979,10 @@ impl Session {
     fn poll_timeout(&self) -> c_int {
         let now = Instant::now();
         let mut wait = Duration::from_secs(1);
+        if self.ws_anim.is_some() {
+            // Keep the indicator slide moving at frame rate.
+            wait = wait.min(Duration::from_millis(14));
+        }
         if !self.dirty.is_empty() {
             // A frame is owed: wake up when the frame interval has elapsed.
             let due = self.last_paint + Duration::from_millis(14);

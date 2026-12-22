@@ -1,5 +1,12 @@
-# Rust build output
+# Rust build output and local toolchain caches
 /shell/refurb-shell/target/
+**/target/
+/.cargo/
+/.rustup/
+.cache/
+*.tmp
+*.swp
+*~
 
 # Built packages and images (rebuilt by scripts/build-shell.sh and build-iso.sh)
 /distro/config/packages.chroot/*.deb

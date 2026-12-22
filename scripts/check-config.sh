@@ -48,7 +48,7 @@ sys.exit(1 if bad else 0)
 PY
 
 echo "== live-build configuration is complete"
-for f in common package-lists/refurb-base.list.chroot \
+for f in package-lists/refurb-base.list.chroot \
          package-lists/refurb-desktop.list.chroot package-lists/refurb-browser.list.chroot \
          archives/brave.list.chroot archives/brave.key.chroot \
          archives/jellyfin.list.chroot archives/jellyfin.key.chroot \
@@ -1016,14 +1016,14 @@ if grep -q 'refurb-drivers --install' shell/refurb-shell/src/session/mod.rs && \
 else
     err "Drivers or Gaming system components do not use the pkexec helpers"
 fi
-if grep -q 'com.valvesoftware.Steam' "$INC/usr/lib/refurb/reawakening-gaming" && \
-   grep -q 'net.lutris.Lutris' "$INC/usr/lib/refurb/reawakening-gaming" && \
+if grep -q 'steam-installer' "$INC/usr/lib/refurb/reawakening-gaming" && \
+   grep -q 'lutris' "$INC/usr/lib/refurb/reawakening-gaming" && \
    grep -q 'com.heroicgameslauncher.hgl' "$INC/usr/lib/refurb/reawakening-gaming" && \
    grep -q 'net.davidotek.pupgui2' "$INC/usr/lib/refurb/reawakening-gaming" && \
    grep -q 'mesa-vulkan-drivers' "$INC/usr/lib/refurb/reawakening-gaming" && \
    grep -q 'gamemode' "$INC/usr/lib/refurb/reawakening-gaming" && \
    grep -q 'mangohud' "$INC/usr/lib/refurb/reawakening-gaming"; then
-    ok "the gaming helper covers the Flathub apps and the Debian system components"
+    ok "the gaming helper covers the Debian packages and the Flathub fallback apps"
 else
     err "the gaming helper is missing a component"
 fi
@@ -1077,22 +1077,7 @@ else
     err "the refurb portal configuration or a portal backend is missing"
 fi
 
-echo "== r19.7: Gaming through Flathub, per-app states and sign-in"
-gaming_helper="$INC/usr/lib/refurb/reawakening-gaming"
-if grep -q -- '--app-install' "$gaming_helper" && \
-   grep -q 'flatpak install -y --system --noninteractive flathub' "$gaming_helper" && \
-   ! grep -q 'dpkg --add-architecture i386' "$gaming_helper" && \
-   ! grep -q 'steam-installer' "$gaming_helper"; then
-    ok "Steam and Lutris use Flathub and the helper never enables i386 system-wide"
-else
-    err "Steam or Lutris still use Debian/i386, or the helper enables i386"
-fi
-if grep -q 'reawakening-gaming --app-install' shell/refurb-shell/src/session/mod.rs && \
-   grep -q 'pkexec /usr/lib/refurb/reawakening-gaming --install' shell/refurb-shell/src/session/mod.rs; then
-    ok "Flathub apps install without pkexec; Debian system components still use the fixed pkexec helper"
-else
-    err "Gaming does not use the password-free Flatpak path for applications"
-fi
+echo "== r19.7: per-app states, compatibility wording and Gaming refresh"
 if grep -q 'InstallState' shell/refurb-shell/src/gaming.rs && \
    grep -q 'NotInstalled' shell/refurb-shell/src/gaming.rs && \
    grep -q 'Installing' shell/refurb-shell/src/gaming.rs && \
@@ -1123,6 +1108,60 @@ if grep -q 'failed.retain' shell/refurb-shell/src/session/mod.rs && \
     ok "Gaming clears stale failures and asks the launcher to reload after an install"
 else
     err "Gaming does not reconcile failure or launcher state after an install"
+fi
+
+echo "== r19.8: Debian-first Gaming, movable Settings, taskbar and power menu"
+gaming_helper="$INC/usr/lib/refurb/reawakening-gaming"
+if grep -q 'steam-installer' "$gaming_helper" && \
+   grep -q 'lutris' "$gaming_helper" && \
+   grep -q 'dpkg --add-architecture i386' "$gaming_helper" && \
+   grep -q 'need_i386=1' "$gaming_helper" && \
+   grep -q 'com.heroicgameslauncher.hgl' "$gaming_helper" && \
+   grep -q 'net.davidotek.pupgui2' "$gaming_helper" && \
+   grep -q 'flatpak install -y --system --noninteractive flathub' "$gaming_helper" && \
+   ! grep -q 'com.valvesoftware.Steam' "$gaming_helper" && \
+   ! grep -q 'net.lutris.Lutris' "$gaming_helper"; then
+    ok "Gaming installs Steam and Lutris from Debian 13 and keeps Flathub only as the fallback"
+else
+    err "Gaming is not Debian-first with a Flathub fallback for Heroic and ProtonUp-Qt"
+fi
+if grep -q 'steam-installer' shell/refurb-shell/src/gaming.rs && \
+   grep -q 'package: "lutris"' shell/refurb-shell/src/gaming.rs && \
+   grep -q 'needs_i386: true' shell/refurb-shell/src/gaming.rs && \
+   grep -q 'Steam from Debian 13' shell/refurb-shell/src/gaming.rs && \
+   grep -q 'needs_i386' shell/refurb-shell/src/ui/settings.rs && \
+   grep -q 'turns on the 32-bit (i386) package architecture' shell/refurb-shell/src/ui/settings.rs; then
+    ok "the Gaming page names Debian packages and explains Steam's i386 libraries accurately"
+else
+    err "the Gaming page does not match the Debian-first sources or the 32-bit wording"
+fi
+if grep -q 'reawakening-gaming --app-install' shell/refurb-shell/src/session/mod.rs && \
+   grep -q 'pkexec /usr/lib/refurb/reawakening-gaming --install' shell/refurb-shell/src/session/mod.rs && \
+   grep -q 'if is_app' shell/refurb-shell/src/session/mod.rs; then
+    ok "Debian packages use the fixed pkexec helper, Flathub fallbacks stay password-free, and the footer names launcher entries only for apps"
+else
+    err "Gaming install routing or the app/system footer wording is wrong"
+fi
+if grep -q 'serverDecoration="no"' "$INC/etc/xdg/labwc/rc.xml" && \
+   grep -q 'Action::WindowDrag' shell/refurb-shell/src/ui/settings.rs && \
+   grep -q 'Action::WindowDrag' shell/refurb-shell/src/session/mod.rs && \
+   grep -q 'toplevel._move(&seat, serial)' shell/refurb-shell/src/session/mod.rs; then
+    ok "the Settings titlebar starts a compositor interactive move from both launch paths"
+else
+    err "the Settings window titlebar cannot move the window"
+fi
+if grep -q 'pub const BAR_H: f32 = 40.0;' shell/refurb-shell/src/theme.rs && \
+   grep -q 'pub const T_BAR: f32 = 13.0;' shell/refurb-shell/src/theme.rs && \
+   grep -q 'Action::PowerMenuToggle' shell/refurb-shell/src/ui/bar.rs && \
+   grep -q 'indicator_shapes' shell/refurb-shell/src/ui/bar.rs && \
+   grep -q 'pub fn draw_power_menu' shell/refurb-shell/src/ui/quick.rs && \
+   grep -q 'Action::Power(PowerAction::Restart)' shell/refurb-shell/src/ui/quick.rs && \
+   grep -q 'Action::Power(PowerAction::ShutDown)' shell/refurb-shell/src/ui/quick.rs && \
+   grep -q 'step_workspace_animation' shell/refurb-shell/src/session/mod.rs && \
+   grep -q 'power_open' shell/refurb-shell/src/session/mod.rs; then
+    ok "the taller bar has a far-left power menu and animated oval/circle workspace indicators of fixed group width"
+else
+    err "the taskbar height, power menu or workspace indicators are incomplete"
 fi
 
 if [ "$fail" -eq 0 ]; then

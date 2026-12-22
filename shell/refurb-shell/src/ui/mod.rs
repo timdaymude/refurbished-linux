@@ -35,6 +35,8 @@ pub enum Surface {
     BarOn(u32),
     Launcher,
     Quick,
+    /// The power menu: small card with Lock, Restart and Shut down.
+    PowerMenu,
     /// The power confirmation: a full-screen modal that holds the keyboard.
     Dialog,
     Settings,
@@ -240,6 +242,11 @@ pub enum Action {
     MuteToggle,
     WindowOpen(WindowKind),
     WindowClose(WindowKind),
+    /// A press on the Settings titlebar: ask the compositor to move the window.
+    WindowDrag,
+    /// Open or close the small power menu at the far-left of the bar.
+    PowerMenuToggle,
+    PowerMenuClose,
     /// Hand a job to a proven program instead of drawing it here.
     OpenTool(Tool),
     Section(Section),
@@ -493,13 +500,17 @@ pub const WORKSPACE_BOXES: usize = 4;
 ///
 /// `count` is what the compositor reported; zero means it has no workspace
 /// protocol and the bar draws nothing at all.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WorkspaceState {
     pub count: usize,
     pub active: usize,
     /// One flag per box: the workspace has at least one window. Derived from
     /// the windows the shell sees; see `Session::refresh_workspaces`.
     pub occupied: [bool; WORKSPACE_BOXES],
+    /// Where the active indicator is drawn, in workspace-index space. The
+    /// session animates it between whole numbers when the workspace changes,
+    /// so the old oval shrinks while the new one widens.
+    pub active_pos: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -512,6 +523,8 @@ pub struct State {
     /// The launcher's open right-click menu, if any.
     pub launcher_menu: Option<LauncherMenu>,
     pub quick_open: bool,
+    /// True while the small power menu is open.
+    pub power_open: bool,
     /// The power action waiting for confirmation, if the dialog is open.
     pub confirm: Option<PowerAction>,
     /// True when the destructive button has the keyboard focus. Cancel is the
@@ -580,6 +593,7 @@ impl Default for State {
             picking: false,
             launcher_menu: None,
             quick_open: false,
+            power_open: false,
             confirm: None,
             confirm_danger: false,
             window: None,
@@ -781,7 +795,9 @@ impl App {
         match surface {
             Surface::Desktop | Surface::DesktopOn(_) => paint_desktop_background(&mut pm),
             Surface::Bar | Surface::BarOn(_) => pm.fill(theme::panel()),
-            Surface::Launcher | Surface::Quick | Surface::Dialog => pm.fill(Color::TRANSPARENT),
+            Surface::Launcher | Surface::Quick | Surface::PowerMenu | Surface::Dialog => {
+                pm.fill(Color::TRANSPARENT)
+            }
             Surface::Settings => pm.fill(theme::card()),
         }
 
@@ -810,6 +826,7 @@ impl App {
                 Surface::Bar | Surface::BarOn(_) => bar::draw(&mut cx, w as f32, h as f32),
                 Surface::Launcher => launcher::draw(&mut cx, w as f32, h as f32),
                 Surface::Quick => quick::draw(&mut cx, w as f32, h as f32),
+                Surface::PowerMenu => quick::draw_power_menu(&mut cx, w as f32, h as f32),
                 Surface::Dialog => dialog::draw(&mut cx, w as f32, h as f32),
                 Surface::Settings => settings::draw(&mut cx, w as f32, h as f32),
             }
@@ -1234,12 +1251,82 @@ mod tests {
             Surface::Desktop,
             Surface::Launcher,
             Surface::Quick,
+            Surface::PowerMenu,
             Surface::Settings,
         ] {
             let (pm, _) = app.render(surface, 1024, 700);
             let painted = pm.pixels().iter().filter(|p| p.alpha() > 0).count();
             assert!(painted > 1000, "{surface:?} rendered almost nothing");
         }
+    }
+
+    #[test]
+    fn the_bar_has_a_power_button_and_four_workspace_indicators() {
+        let mut app = App::new();
+        app.st.workspaces = WorkspaceState {
+            count: 4,
+            active: 1,
+            occupied: [true, false, true, false],
+            active_pos: 1.0,
+        };
+        let (_, hits) = app.render(Surface::Bar, 1280, crate::theme::BAR_H as u32);
+        let power = hits
+            .iter()
+            .find(|(_, a)| matches!(a, Action::PowerMenuToggle))
+            .expect("the power button is on the bar");
+        let workspaces: Vec<_> = hits
+            .iter()
+            .filter(|(_, a)| matches!(a, Action::Workspace(_)))
+            .collect();
+        assert_eq!(workspaces.len(), 4, "four workspace indicators");
+        assert!(
+            power.0.x() < workspaces[0].0.x(),
+            "the power button sits before the workspace indicators"
+        );
+        // The indicators keep the same group width when the active one moves.
+        let left = workspaces[0].0.x();
+        let right = workspaces[3].0.right();
+        app.st.workspaces.active = 3;
+        app.st.workspaces.active_pos = 3.0;
+        let (_, hits) = app.render(Surface::Bar, 1280, crate::theme::BAR_H as u32);
+        let workspaces: Vec<_> = hits
+            .iter()
+            .filter(|(_, a)| matches!(a, Action::Workspace(_)))
+            .collect();
+        assert_eq!(workspaces.len(), 4);
+        assert!((workspaces[0].0.x() - left).abs() < 0.01);
+        assert!((workspaces[3].0.right() - right).abs() < 0.01);
+        // The power button did not move either.
+        let power_after = hits
+            .iter()
+            .find(|(_, a)| matches!(a, Action::PowerMenuToggle))
+            .unwrap();
+        assert_eq!(power_after.0, power.0);
+    }
+
+    #[test]
+    fn the_power_menu_offers_lock_restart_and_shut_down() {
+        let mut app = App::new();
+        app.st.power_open = true;
+        let (_, hits) = app.render(Surface::PowerMenu, 1280, 800);
+        assert!(hits.iter().any(|(_, a)| matches!(a, Action::Lock)));
+        assert!(hits
+            .iter()
+            .any(|(_, a)| matches!(a, Action::Power(crate::system::PowerAction::Restart))));
+        assert!(hits
+            .iter()
+            .any(|(_, a)| matches!(a, Action::Power(crate::system::PowerAction::ShutDown))));
+        assert!(hits.iter().any(|(_, a)| matches!(a, Action::PowerMenuClose)));
+    }
+
+    #[test]
+    fn the_settings_titlebar_is_the_window_drag_area() {
+        let mut app = App::new();
+        let (_, hits) = app.render(Surface::Settings, 960, 620);
+        assert!(hits.iter().any(|(_, a)| matches!(a, Action::WindowDrag)));
+        assert!(hits
+            .iter()
+            .any(|(_, a)| matches!(a, Action::WindowClose(WindowKind::Settings))));
     }
 
     #[test]

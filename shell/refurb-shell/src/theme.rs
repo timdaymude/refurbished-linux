@@ -10,7 +10,7 @@ use tiny_skia::Color;
 
 pub use crate::render::mix;
 
-pub const BAR_H: f32 = 34.0;
+pub const BAR_H: f32 = 40.0;
 pub const RADIUS: f32 = 10.0;
 pub const RADIUS_SM: f32 = 7.0;
 pub const RADIUS_LG: f32 = 14.0;
@@ -92,7 +92,7 @@ pub fn scrim() -> Color {
 
 // ---- type scale -----------------------------------------------------------
 
-pub const T_BAR: f32 = 12.0;
+pub const T_BAR: f32 = 13.0;
 pub const T_SMALL: f32 = 12.0;
 pub const T_BODY: f32 = 13.0;
 pub const T_LABEL: f32 = 14.0;

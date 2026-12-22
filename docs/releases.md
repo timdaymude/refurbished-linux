@@ -4,6 +4,10 @@ Every image this project has built, its recorded hash, and where a copy lives.
 Hashes are the ones published with the release; `releases/*.sha256` holds the
 full per-release report.
 
+**r19.8 is in development on branch `refurb/19.8-usability`; no r19.8 ISO has
+been built or published.** The r19.7 row below remains the current candidate
+and fallback. See `docs/round-19-8.md`.
+
 | Release | Size (bytes) | SHA256 | Published | Local copy |
 |---|---|---|---|---|
 | 0.3.0-r19.7 Gaming through Flathub: Steam, Lutris, Heroic and ProtonUp-Qt install without a password via Flatpak (same path as App Store), Debian system components keep the confirmation card and password dialog, i386 is never enabled, per-app Not installed/Installing/Installed/Failed with Retry/Unavailable states refresh on reopen and after installs, accurate 64-bit wording, automatic sign-in checked again (greeter login, re-enable, persistence, live USB locked on); no boot, kernel, Safe Graphics, installer, base, appearance or portal change **(prerelease; test candidate, no physical test yet)** | 1,413,529,600 | `58b967cb8024f25b952b201a79e48f442ee8270fc132f36b3f4f6e038ef56a6c` | `v0.3.0-r19.7` — `reawakening-os-0.3.0-r19.7-amd64.iso` | none (release is the copy) |

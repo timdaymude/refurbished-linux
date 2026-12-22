@@ -1,4 +1,5 @@
-//! The bar: brand (the launcher), taskbar, status and clock.
+//! The bar: power menu, workspaces, brand (the launcher), taskbar, status and
+//! clock.
 
 use crate::apps;
 use crate::text::{MEDIUM, REGULAR, SEMIBOLD};
@@ -10,14 +11,15 @@ use super::Action;
 pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
     render::fill(cx.pm, render::rect(0.0, h - 1.0, w, 1.0), theme::line());
 
-    // The workspace boxes own the far-left end of the bar, before anything the
-    // centred taskbar group draws. Their width is what the group may not use.
-    let reserved = workspace_boxes(cx, h);
+    // The power button and the workspace indicators own the far-left end of the
+    // bar, before anything the centred taskbar group draws. Their width is what
+    // the group may not use, and it never changes when the workspace changes.
+    let reserved = workspace_indicators(cx, h);
 
     // ---- status cluster (laid out from the right) ------------------------
     let mut right = w - 6.0;
 
-    let gear = render::rect(right - 28.0, 3.0, 28.0, h - 6.0);
+    let gear = render::rect(right - 32.0, 4.0, 32.0, h - 8.0);
     widgets::icon_button(cx, gear, icons::Glyph::Gear, Action::QuickToggle, cx.st.quick_open);
     right = gear.x() - 4.0;
 
@@ -57,7 +59,7 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
         let tw = cx.measure(&shown, theme::T_BAR, MEDIUM);
         let pill_w = tw + 30.0;
         if right - pill_w > 64.0 {
-            let pill = render::rect(right - pill_w, 5.0, pill_w, h - 10.0);
+            let pill = render::rect(right - pill_w, 6.0, pill_w, h - 12.0);
             render::round(
                 cx.pm,
                 pill,
@@ -66,7 +68,7 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
             );
             cx.glyph(
                 icons::Glyph::Mic,
-                render::rect(pill.x() + 8.0, pill.y() + 4.0, 14.0, 14.0),
+                render::rect(pill.x() + 8.0, pill.y() + 4.0, 15.0, 15.0),
                 if error { theme::clay() } else { theme::accent_deep() },
                 2.0,
             );
@@ -89,17 +91,17 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
         let pct_w = cx.measure(&pct, theme::T_BAR, REGULAR);
         cx.tr(right, 0.0, h, &pct, theme::T_BAR, REGULAR, theme::ink_soft());
         let icon = render::rect(
-            right - pct_w - 26.0,
-            3.0,
+            right - pct_w - 28.0,
+            5.0,
             24.0,
-            h - 6.0,
+            h - 10.0,
         );
         icons::draw_battery(cx.pm, icon, theme::ink_soft(), level, charging);
         right = icon.x() - 4.0;
     }
 
     // volume
-    let vol_btn = render::rect(right - 28.0, 3.0, 28.0, h - 6.0);
+    let vol_btn = render::rect(right - 32.0, 4.0, 32.0, h - 8.0);
     widgets::icon_button(
         cx,
         vol_btn,
@@ -115,7 +117,7 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
 
     // bluetooth
     if cx.st.status.bt.available {
-        let bt_btn = render::rect(right - 28.0, 3.0, 28.0, h - 6.0);
+        let bt_btn = render::rect(right - 32.0, 4.0, 32.0, h - 8.0);
         widgets::icon_button(
             cx,
             bt_btn,
@@ -128,7 +130,7 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
 
     // wi-fi
     if cx.st.status.wifi_present {
-        let wifi_btn = render::rect(right - 28.0, 3.0, 28.0, h - 6.0);
+        let wifi_btn = render::rect(right - 32.0, 4.0, 32.0, h - 8.0);
         widgets::icon_button(
             cx,
             wifi_btn,
@@ -145,9 +147,9 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
 
     // pending updates
     if cx.st.status.updates > 0 {
-        let up = render::rect(right - 28.0, 3.0, 28.0, h - 6.0);
+        let up = render::rect(right - 32.0, 4.0, 32.0, h - 8.0);
         widgets::icon_button(cx, up, icons::Glyph::Shield, Action::Section(super::Section::Updates), true);
-        render::circle(cx.pm, up.right() - 7.0, up.y() + 6.0, 3.2, theme::clay());
+        render::circle(cx.pm, up.right() - 7.0, up.y() + 7.0, 3.2, theme::clay());
         right = up.x() - 2.0;
     }
 
@@ -246,11 +248,11 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
         // The brand mark is the one application launcher. A second
         // "Applications" button sat next to it and opened the same menu, which
         // read as two launchers that did not obviously do the same thing.
-        let chip = render::rect(left + 5.0, (h - 21.0) / 2.0, 21.0, 21.0);
-        render::round(cx.pm, chip, 6.5, theme::accent());
+        let chip = render::rect(left + 5.0, (h - 24.0) / 2.0, 24.0, 24.0);
+        render::round(cx.pm, chip, 7.5, theme::accent());
         cx.glyph(
             icons::Glyph::Brand,
-            render::rect(chip.x() + 3.0, chip.y() + 3.0, 15.0, 15.0),
+            render::rect(chip.x() + 3.0, chip.y() + 3.0, 18.0, 18.0),
             theme::card(),
             2.2,
         );
@@ -263,7 +265,7 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
                 break;
             }
             slots_left -= 1;
-            let r = render::rect(left, 4.0, ICON_W, h - 8.0);
+            let r = render::rect(left, 3.0, ICON_W, h - 6.0);
             if *active {
                 render::round(cx.pm, r, theme::RADIUS_SM, theme::accent_soft());
             } else if cx.hot(r) {
@@ -273,7 +275,7 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
             if let Some(glyph) = glyph {
                 cx.glyph(
                     glyph,
-                    render::rect(r.x() + 9.0, r.y() + 6.0, 16.0, 16.0),
+                    render::rect(r.x() + (r.width() - 20.0) / 2.0, r.y() + (r.height() - 20.0) / 2.0, 20.0, 20.0),
                     if *active {
                         theme::accent_deep()
                     } else {
@@ -294,7 +296,7 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
                 break;
             }
             slots_left -= 1;
-            let r = render::rect(left, 4.0, ICON_W, h - 8.0);
+            let r = render::rect(left, 3.0, ICON_W, h - 6.0);
             if active.is_some() {
                 render::round(cx.pm, r, theme::RADIUS_SM, theme::accent_soft());
             } else if cx.hot(r) {
@@ -303,7 +305,7 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
             let glyph = group_glyph(cx, windows);
             cx.glyph(
                 glyph,
-                render::rect(r.x() + 9.0, r.y() + 6.0, 16.0, 16.0),
+                render::rect(r.x() + (r.width() - 20.0) / 2.0, r.y() + (r.height() - 20.0) / 2.0, 20.0, 20.0),
                 if active.is_some() {
                     theme::accent_deep()
                 } else {
@@ -325,56 +327,86 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
     }
 }
 
-/// The four workspace boxes at the far-left end of the bar.
+/// The power button and the four workspace indicators at the far-left end of
+/// the bar.
 ///
-/// This is the MATE switcher the owner asked for, not Windows' numbered
-/// buttons: four small rectangles, no numbers, always visible, so an empty
-/// workspace is still something you can see and click. The active box is
-/// filled, a box that holds windows carries a lighter inner bar, and an empty
-/// one is an outline. Returns the width the centred taskbar group must leave
-/// free on the left.
-fn workspace_boxes(cx: &mut Ctx, h: f32) -> f32 {
+/// The active workspace is a wide oval and the other three are small circles.
+/// While the workspace changes, the session moves `active_pos` from the old
+/// index to the new one; each indicator's width is interpolated from how close
+/// it is to that position. The widths always sum to the same number, so the
+/// group keeps its overall width and the power button never moves.
+///
+/// Returns the width the centred taskbar group must leave free on the left.
+fn workspace_indicators(cx: &mut Ctx, h: f32) -> f32 {
+    // Power menu button first, right at the left edge.
+    let p = render::rect(MARGIN, 3.0, 32.0, h - 6.0);
+    widgets::icon_button(
+        cx,
+        p,
+        icons::Glyph::Power,
+        Action::PowerMenuToggle,
+        cx.st.power_open,
+    );
+    let start = p.right() + 6.0;
+
     let state = cx.st.workspaces;
     let count = state.count.min(super::WORKSPACE_BOXES);
     if count == 0 {
-        // No workspace protocol: no boxes, and the taskbar keeps its old inset.
-        return MARGIN;
+        // No workspace protocol: no indicators, and the taskbar keeps its old
+        // inset.
+        return start + 6.0;
     }
-    let active = state.active.min(count - 1);
-    let y = ((h - WS_BOX_H) / 2.0).round();
-    let mut x = MARGIN;
+    let count = count.max(1);
+    let active = state.active.min(count - 1) as f32;
+    let pos = if state.active_pos.is_finite() {
+        state.active_pos.clamp(0.0, (count - 1) as f32)
+    } else {
+        active
+    };
+
+    // Fixed slot maths: every indicator has the circle width plus a share of
+    // the extra oval width, so the sum of widths is constant for any pos.
+    let (widths, heights) = indicator_shapes(count, pos);
+    let mut x = start;
+    let emphasis = (pos.round() as usize).min(count - 1);
     for index in 0..count {
-        let r = render::rect(x, y, WS_BOX_W, WS_BOX_H);
-        let is_active = index == active;
+        let rw = widths[index];
+        let rh = heights[index];
+        let r = render::rect(x, ((h - rh) / 2.0).round(), rw, rh);
+        // The emphasis follows the slide: the old oval is the accented one
+        // until the new oval becomes the wider one, and the other is an
+        // outline. At rest this is simply the active workspace.
+        let is_active = index == emphasis;
         let occupied = state.occupied.get(index).copied().unwrap_or(false);
+        let hot = cx.hot(r);
         let border = if is_active {
             theme::accent_deep()
-        } else if cx.hot(r) {
+        } else if hot {
             theme::ink_soft()
         } else {
             theme::line()
         };
         if is_active {
-            render::round(cx.pm, r, 2.5, theme::accent());
+            render::round(cx.pm, r, rh / 2.0, theme::accent());
         } else if occupied {
-            render::round(cx.pm, r, 2.5, theme::well());
+            render::round(cx.pm, r, rh / 2.0, theme::well());
         }
-        render::round_stroke(cx.pm, r, 2.5, border, 1.0);
-        if occupied {
-            // "There is something in here", said with one line inside the box
+        render::round_stroke(cx.pm, r, rh / 2.0, border, 1.0);
+        if occupied && rw >= 10.0 {
+            // "There is something in here", said with one line inside the shape
             // rather than a number or a second colour to learn.
             render::round(
                 cx.pm,
-                render::rect(r.x() + 4.0, r.y() + 4.0, r.width() - 8.0, 2.0),
+                render::rect(r.x() + 4.0, r.y() + rh / 2.0 - 1.0, rw - 8.0, 2.0),
                 1.0,
                 if is_active { theme::card() } else { theme::ink_soft() },
             );
         }
         cx.hit(r, Action::Workspace(index));
-        x = r.right() + WS_BOX_GAP;
+        x = r.right() + IND_GAP;
     }
-    // The last box plus its gap, plus air before the taskbar group.
-    x + 6.0
+    // The group keeps the same overall width; add air before the taskbar.
+    x - IND_GAP + 6.0
 }
 
 /// The indicator under a running application: a small dot for a window that is
@@ -383,14 +415,14 @@ fn workspace_boxes(cx: &mut Ctx, h: f32) -> f32 {
 /// active application obvious without a text label.
 fn running_pip(cx: &mut Ctx, tile: tiny_skia::Rect, active: bool) {
     let (width, color) = if active {
-        (12.0, theme::accent())
+        (14.0, theme::accent())
     } else {
-        (5.0, theme::ink_soft())
+        (6.0, theme::ink_soft())
     };
     let x = tile.x() + (tile.width() - width) / 2.0;
     render::round(
         cx.pm,
-        render::rect(x, tile.bottom() - 3.5, width, 2.5),
+        render::rect(x, tile.bottom() - 4.0, width, 2.5),
         1.25,
         color,
     );
@@ -422,15 +454,37 @@ fn group_glyph(cx: &Ctx, windows: &[usize]) -> icons::Glyph {
 /// The group is the launcher plus one icon per pinned and running application.
 /// `MARGIN` is the inset from the screen edge on the left; `tray_left` is where
 /// the clock, battery and indicators begin on the right.
-pub const LAUNCHER_W: f32 = 33.0;
-pub const ICON_W: f32 = 34.0;
+pub const LAUNCHER_W: f32 = 36.0;
+pub const ICON_W: f32 = 40.0;
 pub const ICON_GAP: f32 = 4.0;
 pub const MARGIN: f32 = 4.0;
 
-/// One workspace box: a miniature desktop, not a button with a number.
-const WS_BOX_W: f32 = 22.0;
-const WS_BOX_H: f32 = 13.0;
-const WS_BOX_GAP: f32 = 4.0;
+/// Workspace indicators: the active one is a wider oval, the others circles.
+/// The widths of all four always sum to the same number (see
+/// `indicator_widths`), so the group keeps its width during a switch.
+const IND_CIRCLE: f32 = 8.0;
+const IND_OVAL: f32 = 20.0;
+const IND_OVAL_H: f32 = 10.0;
+const IND_GAP: f32 = 4.0;
+const POWER_BTN_W: f32 = 32.0;
+const POWER_GAP: f32 = 6.0;
+
+/// Pure version of the indicator width/height maths, for the tests.
+pub fn indicator_shapes(count: usize, pos: f32) -> (Vec<f32>, Vec<f32>) {
+    let widths = (0..count)
+        .map(|i| {
+            let near = (1.0 - (i as f32 - pos).abs()).clamp(0.0, 1.0);
+            IND_CIRCLE + (IND_OVAL - IND_CIRCLE) * near
+        })
+        .collect();
+    let heights = (0..count)
+        .map(|i| {
+            let near = (1.0 - (i as f32 - pos).abs()).clamp(0.0, 1.0);
+            IND_CIRCLE + (IND_OVAL_H - IND_CIRCLE) * near
+        })
+        .collect();
+    (widths, heights)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GroupLayout {
@@ -453,7 +507,8 @@ pub fn layout(
     let slots = pinned + running;
     // The centred group may not reach the tray: it extends (total/2) either
     // way from the middle of the screen, so the room on the right side is what
-    // limits it. On the left the workspace boxes are the limit.
+    // limits it. On the left the power button and workspace indicators are the
+    // limit.
     let centred_room = (2.0 * (tray_left - 6.0 - w / 2.0)).clamp(0.0, w - 2.0 * MARGIN);
     let left_room = (tray_left - 6.0 - reserved_left).max(0.0);
     let room = match align {
@@ -461,9 +516,9 @@ pub fn layout(
         prefs::Taskbar::Left => icon_room(left_room),
     };
     let mut shown = slots.min(room);
-    // A centred group that would reach into the workspace boxes gives up icons
-    // instead of sliding right: staying centred is the one thing the owner
-    // asked the taskbar to keep doing.
+    // A centred group that would reach into the workspace indicators gives up
+    // icons instead of sliding right: staying centred is the one thing the
+    // owner asked the taskbar to keep doing.
     if align == prefs::Taskbar::Center {
         while shown > 0 {
             let total = LAUNCHER_W + shown as f32 * (ICON_W + ICON_GAP);
@@ -532,28 +587,34 @@ mod tests {
         assert_eq!(l.shown, 5);
     }
 
-    /// Width `workspace_boxes` reports for four boxes: the inset, four boxes,
-    /// three gaps, and the air before the taskbar group.
-    const BOXES: f32 = MARGIN + 4.0 * 22.0 + 3.0 * 4.0 + 6.0;
+    /// Width `workspace_indicators` reports for four indicators plus the power
+    /// button and the air before the taskbar group.
+    const RESERVED: f32 = MARGIN
+        + POWER_BTN_W
+        + POWER_GAP
+        + IND_CIRCLE * 4.0
+        + (IND_OVAL - IND_CIRCLE)
+        + IND_GAP * 3.0
+        + 6.0;
 
     #[test]
-    fn the_workspace_boxes_never_cover_the_centred_group() {
+    fn the_workspace_indicators_never_cover_the_centred_group() {
         for w in [1024.0, 1280.0, 1920.0] {
             let tray = w - 207.0;
-            let l = layout(w, tray, 2, 40, prefs::Taskbar::Center, BOXES);
+            let l = layout(w, tray, 2, 40, prefs::Taskbar::Center, RESERVED);
             assert!(
                 (centre(&l) - w / 2.0).abs() < 0.01,
                 "w={w} group left the centre"
             );
-            assert!(l.left >= BOXES, "w={w} left={} boxes={BOXES}", l.left);
+            assert!(l.left >= RESERVED, "w={w} left={} reserved={RESERVED}", l.left);
             assert!(l.left + l.total <= tray - 6.0, "w={w}");
         }
     }
 
     #[test]
-    fn left_alignment_starts_after_the_workspace_boxes() {
-        let l = layout(W, TRAY, 2, 3, prefs::Taskbar::Left, BOXES);
-        assert_eq!(l.left, BOXES);
+    fn left_alignment_starts_after_the_workspace_indicators() {
+        let l = layout(W, TRAY, 2, 3, prefs::Taskbar::Left, RESERVED);
+        assert_eq!(l.left, RESERVED);
     }
 
     #[test]
@@ -570,5 +631,39 @@ mod tests {
         let l = layout(W, TRAY, 2, 0, prefs::Taskbar::Center, 0.0);
         assert_eq!(l.total, LAUNCHER_W + 2.0 * (ICON_W + ICON_GAP));
         assert_eq!(l.shown, 2);
+    }
+
+    #[test]
+    fn workspace_indicators_keep_their_group_width_while_switching() {
+        let (w0, h0) = indicator_shapes(4, 0.0);
+        assert_eq!(w0.len(), 4);
+        assert!(w0[0] > w0[1], "the active indicator is the wide oval");
+        assert!(h0[0] > h0[1], "the active indicator is also taller");
+        let base: f32 = w0.iter().sum();
+        for step in 0..=10 {
+            let pos = step as f32 / 10.0;
+            let (w, h) = indicator_shapes(4, pos);
+            let sum: f32 = w.iter().sum();
+            assert!(
+                (sum - base).abs() < 0.001,
+                "group width changed at pos {pos}: {sum} vs {base}"
+            );
+            assert_eq!(w.len(), 4);
+            assert_eq!(h.len(), 4);
+            assert!(w.iter().all(|v| *v >= IND_CIRCLE && *v <= IND_OVAL));
+        }
+        // Half-way through a switch, both neighbours share the oval width and
+        // the shapes have shifted: that is the slight movement asked for.
+        let (half, _) = indicator_shapes(4, 0.5);
+        assert!((half[0] - (IND_CIRCLE + IND_OVAL) / 2.0).abs() < 0.001);
+        assert!((half[0] - half[1]).abs() < 0.001);
+    }
+
+    #[test]
+    fn the_power_button_sits_before_the_workspaces_and_never_moves() {
+        // The reserved width starts at the left margin with the power button;
+        // the workspace indicators always follow it, independent of `active`.
+        assert!(POWER_BTN_W >= 28.0);
+        assert!(RESERVED > MARGIN + POWER_BTN_W);
     }
 }

@@ -27,6 +27,7 @@ const ROW_H: f32 = 36.0;
 const BTN_H: f32 = 30.0;
 
 pub const CARD_W: f32 = 372.0;
+pub const POWER_CARD_W: f32 = 220.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Block {
@@ -557,6 +558,55 @@ pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
         y += block.height() + GAP;
     }
     bar_close_affordance(cx, card);
+}
+
+/// The small power menu that opens from the far-left bar button. Lock, Restart
+/// and Shut down reuse the same actions as the quick panel and the power key,
+/// so Restart and Shut down still go through the confirmation dialog.
+pub fn draw_power_menu(cx: &mut Ctx, w: f32, h: f32) {
+    // A click outside the card closes the menu.
+    cx.hit(render::rect(0.0, 0.0, w, h), Action::PowerMenuClose);
+
+    const ROW_H: f32 = 36.0;
+    const PAD: f32 = 12.0;
+    const HEADER: f32 = 26.0;
+    let card_h = PAD * 2.0 + HEADER + ROW_H * 3.0 + 6.0 * 2.0;
+    let x = 8.0_f32.max(super::bar::MARGIN + 6.0);
+    let y = if super::bar_is_bottom() {
+        (h - theme::BAR_H - 8.0 - card_h).max(8.0)
+    } else {
+        theme::BAR_H + 8.0
+    };
+    let card = render::rect(x, y, POWER_CARD_W, card_h);
+    widgets::panel(cx, card);
+    cx.hit(card, Action::Nothing);
+
+    let ix = card.x() + PAD;
+    widgets::section_label(cx, ix, card.y() + PAD, "Power");
+    let mut by = card.y() + PAD + HEADER;
+    widgets::button(
+        cx,
+        render::rect(ix, by, card.width() - PAD * 2.0, ROW_H),
+        "Lock",
+        widgets::Style::Ghost,
+        Action::Lock,
+    );
+    by += ROW_H + 6.0;
+    widgets::button(
+        cx,
+        render::rect(ix, by, card.width() - PAD * 2.0, ROW_H),
+        "Restart…",
+        widgets::Style::Ghost,
+        Action::Power(PowerAction::Restart),
+    );
+    by += ROW_H + 6.0;
+    widgets::button(
+        cx,
+        render::rect(ix, by, card.width() - PAD * 2.0, ROW_H),
+        "Shut down…",
+        widgets::Style::Danger,
+        Action::Power(PowerAction::ShutDown),
+    );
 }
 
 /// Small "×" in the header that closes the panel without changing anything.

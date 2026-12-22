@@ -2,15 +2,18 @@
 //!
 //! Nothing here is installed in the default image. The page lists the supported
 //! applications and system components, reuses the Driver Manager's graphics
-//! facts, and installs only what the user asks for:
+//! facts, and installs only what the user asks for. Debian 13 packages come
+//! first wherever the archive has a suitable package:
 //!
-//! - Steam, Lutris, Heroic Games Launcher and ProtonUp-Qt come from Flathub as
-//!   Flatpak applications, through Flatpak's own system helper. That is the same
-//!   authorization path the graphical App Store uses, so no password prompt is
-//!   needed for an ordinary application install.
-//! - GameMode, MangoHud and Mesa's Vulkan drivers are Debian 13 packages. They
-//!   are system components, so they are installed through pkexec with the
-//!   account password and a confirmation card that names the package.
+//! - Steam (`steam-installer`), Lutris (`lutris`), GameMode, MangoHud and
+//!   Mesa's Vulkan drivers are Debian 13 packages. They are installed through
+//!   the fixed `reawakening-gaming` helper with pkexec and the account
+//!   password behind a confirmation card. Steam needs 32-bit libraries, so the
+//!   steam id alone adds the i386 package architecture.
+//! - Heroic Games Launcher and ProtonUp-Qt have no suitable Debian 13 package,
+//!   so they come from Flathub as Flatpak applications through Flatpak's own
+//!   system helper. That is the same password-free authorization path the
+//!   graphical App Store uses.
 //!
 //! Installed state is always read from the real system (`flatpak list` or
 //! `dpkg-query`), never from the fact that an install command was started.
@@ -25,6 +28,7 @@ pub enum Source {
     Debian,
     /// Flathub, through Flatpak's system helper and its packaged polkit rule
     /// for active local users in the sudo group (same as the App Store).
+    /// Used only for applications with no suitable Debian 13 package.
     Flathub,
 }
 
@@ -66,9 +70,15 @@ pub struct ComponentDef {
     pub name: &'static str,
     pub detail: &'static str,
     pub source: Source,
-    /// Debian package for a system component, Flatpak application id for a
+    /// Debian package for a Debian component, Flatpak application id for a
     /// Flathub application.
     pub package: &'static str,
+    /// True when the row installs an application (with a launcher entry)
+    /// rather than a system component.
+    pub is_app: bool,
+    /// True only for Steam from Debian 13, which enables the i386 package
+    /// architecture so its 32-bit libraries can be installed.
+    pub needs_i386: bool,
     /// True when Debian 13's archive carries the package. Used only while apt
     /// has no package lists yet (see drivers::apt_lists_ready); gamescope is the
     /// one component Debian 13 does not carry.
@@ -79,33 +89,21 @@ pub const COMPONENTS: [ComponentDef; 8] = [
     ComponentDef {
         id: "steam",
         name: "Steam",
-        detail: "Valve's game store and library. From Flathub; includes the 32-bit support it uses.",
-        source: Source::Flathub,
-        package: "com.valvesoftware.Steam",
+        detail: "Valve's game store and library. From Debian 13; needs 32-bit libraries.",
+        source: Source::Debian,
+        package: "steam-installer",
+        is_app: true,
+        needs_i386: true,
         debian13: true,
     },
     ComponentDef {
         id: "lutris",
         name: "Lutris",
-        detail: "Game manager for Windows games, emulators and other launchers. From Flathub.",
-        source: Source::Flathub,
-        package: "net.lutris.Lutris",
-        debian13: true,
-    },
-    ComponentDef {
-        id: "heroic",
-        name: "Heroic Games Launcher",
-        detail: "Launcher for Epic, GOG and Amazon Prime Games. From Flathub.",
-        source: Source::Flathub,
-        package: "com.heroicgameslauncher.hgl",
-        debian13: true,
-    },
-    ComponentDef {
-        id: "protonup-qt",
-        name: "ProtonUp-Qt",
-        detail: "Installs and manages Proton and Wine versions. From Flathub.",
-        source: Source::Flathub,
-        package: "net.davidotek.pupgui2",
+        detail: "Game manager for Windows games, emulators and other launchers. From Debian 13.",
+        source: Source::Debian,
+        package: "lutris",
+        is_app: true,
+        needs_i386: false,
         debian13: true,
     },
     ComponentDef {
@@ -114,6 +112,8 @@ pub const COMPONENTS: [ComponentDef; 8] = [
         detail: "Switches the CPU governor to performance while a game runs.",
         source: Source::Debian,
         package: "gamemode",
+        is_app: false,
+        needs_i386: false,
         debian13: true,
     },
     ComponentDef {
@@ -122,6 +122,8 @@ pub const COMPONENTS: [ComponentDef; 8] = [
         detail: "Framerate, temperature and load overlay for games.",
         source: Source::Debian,
         package: "mangohud",
+        is_app: false,
+        needs_i386: false,
         debian13: true,
     },
     ComponentDef {
@@ -130,6 +132,8 @@ pub const COMPONENTS: [ComponentDef; 8] = [
         detail: "Micro-compositor for games (scaling, resolution and framerate limits).",
         source: Source::Debian,
         package: "gamescope",
+        is_app: false,
+        needs_i386: false,
         debian13: false,
     },
     ComponentDef {
@@ -138,13 +142,36 @@ pub const COMPONENTS: [ComponentDef; 8] = [
         detail: "Vulkan support for Intel, AMD and software rendering. Many games need it.",
         source: Source::Debian,
         package: "mesa-vulkan-drivers",
+        is_app: false,
+        needs_i386: false,
+        debian13: true,
+    },
+    ComponentDef {
+        id: "heroic",
+        name: "Heroic Games Launcher",
+        detail: "Launcher for Epic, GOG and Amazon Prime Games. From Flathub; no Debian 13 package.",
+        source: Source::Flathub,
+        package: "com.heroicgameslauncher.hgl",
+        is_app: true,
+        needs_i386: false,
+        debian13: true,
+    },
+    ComponentDef {
+        id: "protonup-qt",
+        name: "ProtonUp-Qt",
+        detail: "Installs and manages Proton and Wine versions. From Flathub; no Debian 13 package.",
+        source: Source::Flathub,
+        package: "net.davidotek.pupgui2",
+        is_app: true,
+        needs_i386: false,
         debian13: true,
     },
 ];
 
 /// Plain-language explanation of 64-bit and 32-bit compatibility. It avoids
-/// telling the user that 32-bit support is required for every game.
-pub const COMPAT_NOTE: &str = "Reawakening OS is 64-bit, and most modern games are 64-bit. Some gaming apps and older Windows games may need extra 32-bit compatibility. Steam from Flathub brings the 32-bit libraries it uses, so the system itself stays 64-bit.";
+/// telling the user that 32-bit support is required for every game, and it
+/// matches the real source of each application.
+pub const COMPAT_NOTE: &str = "Reawakening OS is 64-bit, and most modern games are 64-bit. Some gaming apps and older Windows games need extra 32-bit compatibility. Steam from Debian 13 turns on the 32-bit (i386) package architecture and installs the libraries it needs. Lutris and the other Debian components stay 64-bit, and Heroic Games Launcher and ProtonUp-Qt are Flatpak apps that bring their own libraries.";
 
 #[derive(Clone, Debug)]
 pub struct Component {
@@ -187,8 +214,8 @@ pub fn state_of(
     }
 }
 
-/// The last percentage printed by Flatpak (for example "Installing… 42%"),
-/// scaled to 0..1. Returns None for a line without a percentage.
+/// The last percentage printed by a download tool (for example
+/// "Installing… 42%"), scaled to 0..1. Returns None for a line without one.
 pub fn percent_in(line: &str) -> Option<f32> {
     let pct = line.find('%')?;
     let bytes = line.as_bytes();
@@ -251,6 +278,11 @@ fn state_for(def: &ComponentDef, flatpaks: &[String]) -> (bool, bool, String) {
             (installed, true, note)
         }
     }
+}
+
+/// The fixed table row for an id, if any.
+pub fn component_def(id: &str) -> Option<&'static ComponentDef> {
+    COMPONENTS.iter().find(|c| c.id == id)
 }
 
 /// Scan once on a worker thread.
@@ -335,54 +367,88 @@ mod tests {
     }
 
     #[test]
-    fn gaming_apps_use_flathub_and_system_components_stay_debian() {
-        for id in ["steam", "lutris", "heroic", "protonup-qt"] {
-            let def = COMPONENTS.iter().find(|c| c.id == id).unwrap();
-            assert_eq!(def.source, Source::Flathub, "{id} must come from Flathub");
-        }
-        assert_eq!(
-            COMPONENTS.iter().find(|c| c.id == "steam").unwrap().package,
-            "com.valvesoftware.Steam"
-        );
-        assert_eq!(
-            COMPONENTS.iter().find(|c| c.id == "lutris").unwrap().package,
-            "net.lutris.Lutris"
-        );
+    fn gaming_is_debian_first_with_flathub_only_as_the_fallback() {
+        let steam = COMPONENTS.iter().find(|c| c.id == "steam").unwrap();
+        assert_eq!(steam.source, Source::Debian);
+        assert_eq!(steam.package, "steam-installer");
+        assert!(steam.needs_i386);
+        let lutris = COMPONENTS.iter().find(|c| c.id == "lutris").unwrap();
+        assert_eq!(lutris.source, Source::Debian);
+        assert_eq!(lutris.package, "lutris");
+        assert!(!lutris.needs_i386);
         for id in ["gamemode", "mangohud", "gamescope", "vulkan"] {
             let def = COMPONENTS.iter().find(|c| c.id == id).unwrap();
-            assert_eq!(def.source, Source::Debian, "{id} stays a Debian component");
+            assert_eq!(def.source, Source::Debian, "{id} must be Debian");
+            assert!(!def.needs_i386);
         }
+        for id in ["heroic", "protonup-qt"] {
+            let def = COMPONENTS.iter().find(|c| c.id == id).unwrap();
+            assert_eq!(
+                def.source,
+                Source::Flathub,
+                "{id} has no suitable Debian 13 package"
+            );
+        }
+        assert_eq!(
+            COMPONENTS
+                .iter()
+                .find(|c| c.id == "heroic")
+                .unwrap()
+                .package,
+            "com.heroicgameslauncher.hgl"
+        );
+        assert_eq!(
+            COMPONENTS
+                .iter()
+                .find(|c| c.id == "protonup-qt")
+                .unwrap()
+                .package,
+            "net.davidotek.pupgui2"
+        );
         assert!(!COMPONENTS
             .iter()
             .find(|c| c.id == "gamescope")
             .unwrap()
             .debian13);
+        assert!(steam.is_app && lutris.is_app);
+        assert!(!COMPONENTS
+            .iter()
+            .find(|c| c.id == "mangohud")
+            .unwrap()
+            .is_app);
     }
 
     #[test]
-    fn the_helper_installs_apps_as_flatpak_and_never_enables_i386() {
+    fn the_helper_installs_debian_packages_and_uses_flathub_as_fallback() {
         let helper = include_str!(
             "../../../distro/config/includes.chroot/usr/lib/refurb/reawakening-gaming"
         );
         for needle in [
+            "--install",
             "--app-install",
-            "com.valvesoftware.Steam",
-            "net.lutris.Lutris",
+            "steam-installer",
+            "lutris",
+            "gamemode",
+            "mangohud",
+            "mesa-vulkan-drivers",
+            "dpkg --add-architecture i386",
+            "need_i386=1",
             "com.heroicgameslauncher.hgl",
             "net.davidotek.pupgui2",
             "flatpak install -y --system --noninteractive flathub",
-            "mesa-vulkan-drivers",
         ] {
             assert!(helper.contains(needle), "helper is missing {needle}");
         }
         assert!(
-            !helper.contains("dpkg --add-architecture i386"),
-            "Flatpak Steam must not enable i386 system-wide"
+            !helper.contains("com.valvesoftware.Steam"),
+            "Steam must come from Debian 13, not Flathub"
         );
         assert!(
-            !helper.contains("steam-installer") && !helper.contains("--install steam"),
-            "Steam must not use the Debian package path"
+            !helper.contains("net.lutris.Lutris"),
+            "Lutris must come from Debian 13, not Flathub"
         );
+        // Only the steam row turns on i386.
+        assert!(helper.contains("steam)      apt_pkgs=\"$apt_pkgs steam-installer\" ; need_i386=1"));
     }
 
     #[test]
@@ -397,7 +463,7 @@ mod tests {
                 .any(|line| line == def.package || line.starts_with(&format!("{} ", def.package)));
             assert!(!named, "{} must stay out of the default ISO", def.package);
         }
-        for old in ["steam-installer", "lutris", "protonup-qt"] {
+        for old in ["steam-installer", "lutris", "protonup-qt", "steam"] {
             let named = list
                 .lines()
                 .map(str::trim)
@@ -411,7 +477,10 @@ mod tests {
         assert!(COMPAT_NOTE.contains("64-bit"));
         assert!(COMPAT_NOTE.contains("most modern games are 64-bit"));
         assert!(COMPAT_NOTE.contains("Some gaming apps and older Windows games"));
-        assert!(COMPAT_NOTE.contains("Steam from Flathub"));
+        assert!(COMPAT_NOTE.contains("Steam from Debian 13"));
+        assert!(COMPAT_NOTE.contains("32-bit (i386)"));
+        assert!(COMPAT_NOTE.contains("Heroic Games Launcher and ProtonUp-Qt"));
+        assert!(!COMPAT_NOTE.contains("Steam from Flathub"));
         assert!(!COMPAT_NOTE.contains("Steam turns them on"));
         assert!(!COMPAT_NOTE.to_ascii_lowercase().contains("every game"));
     }
@@ -447,7 +516,7 @@ mod tests {
     }
 
     #[test]
-    fn progress_percentages_are_read_from_flatpak_lines() {
+    fn progress_percentages_are_read_from_output_lines() {
         assert_eq!(percent_in("Downloading… 42%"), Some(0.42));
         assert_eq!(percent_in("Installing… 100%"), Some(1.0));
         assert_eq!(percent_in("Downloading 12.5%"), Some(0.125));

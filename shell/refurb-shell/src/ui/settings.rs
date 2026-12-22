@@ -15,7 +15,10 @@ use super::{Action, GamingUi, Section, Tool, WindowKind};
 
 pub fn draw(cx: &mut Ctx, w: f32, h: f32) {
     let drag = widgets::titlebar(cx, w, "Settings", icons::Glyph::Gear);
-    cx.hit(drag, Action::Nothing);
+    // A press on the titlebar asks the compositor for an interactive move of
+    // this window. The shell draws its own header (server decorations are off
+    // for refurb-settings), so this is the only place a window move can start.
+    cx.hit(drag, Action::WindowDrag);
     let close = render::rect(w - 38.0, 8.0, 26.0, 26.0);
     widgets::icon_button(cx, close, icons::Glyph::Close, Action::WindowClose(WindowKind::Settings), false);
 
@@ -1256,9 +1259,9 @@ fn gaming_row(
                     theme::well(),
                 );
             } else {
-                // Flathub applications install at once through Flatpak's own
-                // authorization; Debian system components open the confirmation
-                // card first. The ellipsis says a dialog follows.
+                // Flathub fallback applications install at once through
+                // Flatpak's own authorization; Debian packages open the
+                // confirmation card first. The ellipsis says a dialog follows.
                 let (label, w) = if comp.source == crate::gaming::Source::Flathub {
                     ("Install", 82.0)
                 } else {
@@ -1293,11 +1296,12 @@ fn gaming_group(
     y
 }
 
-/// Settings → Gaming ("Prepare My Computer for Gaming"). Flathub applications
-/// (Steam, Lutris, Heroic Games Launcher, ProtonUp-Qt) install one click at a
-/// time through Flatpak's system helper, without a password; Debian system
-/// components open a confirmation card and use pkexec. Every row shows its
-/// real state: Not installed, Installing, Installed, Failed or Unavailable.
+/// Settings → Gaming ("Prepare My Computer for Gaming"). Debian 13 packages
+/// (Steam, Lutris, GameMode, MangoHud, Vulkan drivers) open a confirmation card
+/// and install through the fixed pkexec helper; Flathub fallback applications
+/// (Heroic Games Launcher, ProtonUp-Qt) install one click at a time through
+/// Flatpak's system helper, without a password. Every row shows its real state:
+/// Not installed, Installing, Installed, Failed or Unavailable.
 fn gaming(cx: &mut Ctx, pane: Rect) {
     let st = cx.st;
     let mut y = heading(
@@ -1327,7 +1331,7 @@ fn gaming(cx: &mut Ctx, pane: Rect) {
         return;
     };
 
-    // ---- confirmation card: only Debian system components reach this ----
+    // ---- confirmation card: every Debian package reaches this first ----
     if let Some(id) = ui.confirm.as_deref() {
         let Some(comp) = report.components.iter().find(|c| c.id == id) else {
             return;
@@ -1335,7 +1339,16 @@ fn gaming(cx: &mut Ctx, pane: Rect) {
         let Some(def) = crate::gaming::COMPONENTS.iter().find(|d| d.id == id) else {
             return;
         };
-        widgets::section_label(cx, pane.x() + 20.0, y, "Confirm system component");
+        widgets::section_label(
+            cx,
+            pane.x() + 20.0,
+            y,
+            if def.is_app {
+                "Confirm application"
+            } else {
+                "Confirm system component"
+            },
+        );
         y += 24.0;
         cx.t(
             pane.x() + 20.0,
@@ -1357,22 +1370,25 @@ fn gaming(cx: &mut Ctx, pane: Rect) {
             theme::accent_deep(),
         );
         y += 28.0;
-        paragraph(
-            cx,
-            pane,
-            &mut y,
-            &format!(
-                "This is a Debian 13 system component, not a Flathub application. It adds {} for every account on this computer, so administrator rights are required: your account password is asked for in a separate dialog. Only this component is installed; nothing else is changed.",
+        let lead = if def.is_app {
+            format!(
+                "This installs {} from Debian 13. It adds the application for every account on this computer, so administrator rights are required: your account password is asked for in a separate dialog. Only {} and the packages it needs are installed; no other gaming option is changed.",
+                comp.name, comp.name
+            )
+        } else {
+            format!(
+                "This is a Debian 13 system component. It adds {} for every account on this computer, so administrator rights are required: your account password is asked for in a separate dialog. Only this component and the packages it needs are installed; no other gaming option is changed.",
                 comp.name
-            ),
-        );
+            )
+        };
+        paragraph(cx, pane, &mut y, &lead);
         y += 8.0;
-        paragraph(
-            cx,
-            pane,
-            &mut y,
-            "The system stays 64-bit. No 32-bit architecture is turned on for the whole system. Flathub applications such as Steam are installed on their own without a password.",
-        );
+        let bits = if def.needs_i386 {
+            "Steam needs 32-bit libraries. Installing it turns on the 32-bit (i386) package architecture for the whole system and installs the libraries Steam requires. The rest of the system and the other gaming options stay 64-bit."
+        } else {
+            "The system stays 64-bit. This component does not turn on the 32-bit architecture. Heroic Games Launcher and ProtonUp-Qt are Flatpak applications and install without a password."
+        };
+        paragraph(cx, pane, &mut y, bits);
         let by = (y + 14.0).min(pane.bottom() - 46.0);
         widgets::button(
             cx,
@@ -1408,23 +1424,7 @@ fn gaming(cx: &mut Ctx, pane: Rect) {
         cx,
         pane.x() + 20.0,
         y,
-        "Gaming apps · Flathub (no password needed)",
-    );
-    y += 20.0;
-    y = gaming_group(
-        cx,
-        pane,
-        y,
-        report,
-        ui,
-        crate::gaming::Source::Flathub,
-    );
-    y += 8.0;
-    widgets::section_label(
-        cx,
-        pane.x() + 20.0,
-        y,
-        "System components · Debian 13 (administrator password)",
+        "Debian 13 packages (administrator password)",
     );
     y += 20.0;
     y = gaming_group(
@@ -1434,6 +1434,22 @@ fn gaming(cx: &mut Ctx, pane: Rect) {
         report,
         ui,
         crate::gaming::Source::Debian,
+    );
+    y += 8.0;
+    widgets::section_label(
+        cx,
+        pane.x() + 20.0,
+        y,
+        "Flathub fallback apps (no password needed)",
+    );
+    y += 20.0;
+    y = gaming_group(
+        cx,
+        pane,
+        y,
+        report,
+        ui,
+        crate::gaming::Source::Flathub,
     );
 
     // ---- footer: install activity or the result of the last action ----

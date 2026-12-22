@@ -101,6 +101,12 @@ pub fn seed(app: &mut App) {
         row,
     })
     .collect();
+    app.st.workspaces = ui::WorkspaceState {
+        count: 4,
+        active: 0,
+        occupied: [true, false, true, false],
+        active_pos: 0.0,
+    };
     app.st.toplevels = vec![
         Toplevel {
             handle: 1,

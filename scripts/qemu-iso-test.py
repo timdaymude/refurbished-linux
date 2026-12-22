@@ -152,7 +152,7 @@ class VM:
         if os.access("/dev/kvm", os.R_OK | os.W_OK):
             cmd += ["-enable-kvm", "-cpu", "host"]
         else:
-            cmd += ["-cpu", "max"]
+            cmd += ["-cpu", "qemu64"]
         if firmware == "uefi":
             code, var = find_ovmf()
             self.vars_copy = self.tmp / "vars.fd"
@@ -210,8 +210,34 @@ class VM:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 
-def login(ser):
-    if not ser.wait(r"login:\s*", 900):
+def login(vm, tag, timeout=900):
+    ser = vm.ser
+    end = time.time() + timeout
+    last_shot = 0.0
+    n = 0
+    while time.time() < end:
+        if ser.wait(r"login:\s*", 1):
+            break
+        if vm.p.poll() is not None:
+            try:
+                vm.shot(f"{tag}-exit.png")
+            except Err:
+                pass
+            raise Err(f"QEMU exited with code {vm.p.returncode} before login prompt")
+        if time.time() - last_shot >= 45:
+            n += 1
+            try:
+                st = vm.shot(f"{tag}-wait-{n}.png")
+                tail = ser.text().strip().splitlines()[-2:]
+                print(f"{tag}: waiting for login, screen={st} serial={tail}", flush=True)
+            except Err as exc:
+                print(f"{tag}: waiting for login, screendump failed: {exc}", flush=True)
+            last_shot = time.time()
+    else:
+        try:
+            vm.shot(f"{tag}-timeout.png")
+        except Err:
+            pass
         raise Err("no serial login prompt")
     time.sleep(0.5)
     ser.send("refurb\n")
@@ -272,7 +298,7 @@ def check_live(iso, outdir, firmware, safe=False):
             vm.mon.cmd("sendkey down", 0.2)
             time.sleep(0.3)
             vm.mon.cmd("sendkey ret", 0.2)
-        login(vm.ser)
+        login(vm, name)
         d["screenshot"] = wait_desktop(vm, f"{name}.png")
         d["cmdline"] = guest(vm.ser, "cat /proc/cmdline")
         d["labwc"] = guest(vm.ser, "pgrep -a labwc")
@@ -321,7 +347,7 @@ def run_install(iso, outdir):
     d = {"mode": "install-uefi"}
     vm = VM(inst, iso=iso, firmware="uefi", disk=disk)
     try:
-        login(vm.ser)
+        login(vm, "install")
         ans = "erase vda\\ntestuser\\nTest User\\nrewak-test\\nrefurb1234\\nrefurb1234\\nn\\nn\\n"
         out = guest(vm.ser, f"printf '{ans}' | sudo refurb-install --uefi /dev/vda; echo INSTALL_RC=$?",
                     2400)

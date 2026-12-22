@@ -85,20 +85,20 @@ jobs:
           labwc --version
           dpkg-query -W labwc libwlroots-0.18
           grep -aq wlr_pixman_renderer_create /usr/lib/x86_64-linux-gnu/libwlroots-0.18.so* && echo "pixman symbol present"
-          echo "=== invalid renderer labwc exit"
+          echo "=== hardware GLES2 failure with real labwc"
           set +e
-          as_tester env WLR_RENDERER=invalid timeout 20 labwc >/tmp/invalid.log 2>&1
+          as_tester env WLR_RENDERER=gles2 timeout 20 labwc >/tmp/gles.log 2>&1
           rc=$?
           set -e
-          echo "invalid labwc exit=$rc"
-          tail -n 8 /tmp/invalid.log || true
+          echo "gles2 labwc exit=$rc"
+          tail -n 8 /tmp/gles.log || true
           test "$rc" -ne 0
           test "$rc" -ne 124
           echo "=== supervisor fallback with real labwc"
           rm -rf /tmp/rt/* "$XDG_STATE_HOME" /run/refurb/session-failed-*
           mkdir -p "$XDG_STATE_HOME"
           chown -R tester:tester /home/tester
-          as_tester env WLR_RENDERER=invalid sh /usr/lib/refurb/session-compositor >/tmp/comp.out 2>&1 &
+          as_tester env WLR_RENDERER=gles2 sh /usr/lib/refurb/session-compositor >/tmp/comp.out 2>&1 &
           cpid=$!
           alive=0
           for i in $(seq 1 80); do

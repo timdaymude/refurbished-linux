@@ -1,7 +1,9 @@
 # Round 19.9 — graphics session recovery (software renderer retry)
 
-**Status: source change on `refurb/19.9-boot-compat`. No ISO built. No physical
-hardware test yet.**
+**Status: published as GitHub prerelease test candidate `v0.3.0-r19.9`
+(2026-12-22). ISO `reawakening-os-0.3.0-r19.9-amd64.iso`, 1,294,565,376 bytes,
+SHA256 `d48f70360a32cf2f958b37dd1584435f927cd232791273297acf00eb3e805230`.
+No physical hardware test yet. r19.7 remains the previous fallback.**
 
 This round implements the first proposed correction from
 `docs/round-19-9-boot-compatibility.md` (item A). It does not change the boot
@@ -92,11 +94,17 @@ not from physical hardware with a real GPU.
 | `sh scripts/session-compositor-test.sh` | 8 passed, 0 failed: normal hardware start; startup failure then pixman success; repeated failure stops at 2 attempts with marker and recovery text; marker survives removal of the runtime directory; unsupported pixman skips retry; post-window failure is not retried; clean shutdown is not retried; manual retry clears the marker. |
 | `sh scripts/check-config.sh` | All checks passed, including the new r19.9 group. |
 | `cargo test` in `shell/refurb-shell` | 107 passed, 0 failed. No Rust file changed. |
+| Real Debian 13 chroot (labwc 0.8.3-1, libwlroots-0.18 0.18.2-3) | Passed: hardware GLES2 without a DRM node exits 1; `session-compositor` retries once with pixman; real labwc and `refurb-shell` stay alive under pixman; `grim` writes a screenshot; direct pixman also works. |
+| ISO build and `verify_iso` | Passed; `sha256sum -c` passed; image size and hash are above. |
+| QEMU live UEFI (2 GB RAM, KVM) | Passed: live desktop starts; `session.log` shows the first hardware attempt and no pixman retry; `labwc` and `refurb-shell` run; `/run/refurb` is 1777; no recovery marker. |
+| QEMU live BIOS | Passed: live desktop starts through the hardware attempt. |
+| QEMU Safe Graphics entry (UEFI) | Passed: kernel command line has `module_blacklist=nouveau` and no `nomodeset`; desktop starts through the hardware attempt. |
+| QEMU `refurb-install --uefi` into a 12 GB disk, then installed disk alone | Passed: installation exits 0 and reports `Reawakening OS is installed`; the installed disk boots alone to the desktop. The install test uses the account name `refurb`. |
 
-Not tested here: real labwc, a real Wayland/pixman session with the Rust shell,
-the tty1 profile hook on a real login, QEMU boot, 2 GB memory use, clean
-shutdown on hardware, and graphics on Craig, Larry, the Dell Inspiron, the HP
-Pavilion and the older gaming desktop.
+Not tested here: physical hardware, a real GPU driver, the tty1 profile hook on
+a physical login, 2 GB physical memory use, clean shutdown on hardware, recovery
+from a compositor that stays running but draws wrong, and graphics on Craig,
+Larry, the Dell Inspiron, the HP Pavilion and the older gaming desktop.
 
 ## Limits and what still needs hardware
 
@@ -112,8 +120,9 @@ Pavilion and the older gaming desktop.
   foreground with one extra shell script wrapper. Boot-time work is a few
   builtins; no extra delay or daemon was added. This needs a physical stopwatch
   or timestamp check on Craig (2 GB).
-- No new ISO was built. Boot-critical files (GRUB, menus, kernel parameters,
-  initramfs, Safe Graphics, Calamares, installed boot) are unchanged.
+- The test ISO was built and tested in GitHub Actions only. Boot-critical
+  files (GRUB, menus, kernel parameters, initramfs, Safe Graphics, Calamares,
+  installed boot) are unchanged.
 
 ## Rollback
 

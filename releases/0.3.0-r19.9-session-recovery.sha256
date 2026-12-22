@@ -1,0 +1,50 @@
+d48f70360a32cf2f958b37dd1584435f927cd232791273297acf00eb3e805230  reawakening-os-0.3.0-r19.9-amd64.iso
+
+Reawakening OS 0.3.0-r19.9 - graphics session recovery (test candidate).
+
+This test candidate contains the r19.8 usability work (Debian-first Gaming,
+movable Settings, taller bar, power menu) plus the r19.9 session recovery
+change. Boot menus, kernel command line, initramfs, Safe Graphics and Calamares
+are unchanged from r19.8.
+
+Change: session-compositor runs labwc on hardware GL first. If labwc exits with
+an error inside the first 20 seconds, it logs bounded graphics facts and retries
+once with WLR_RENDERER=pixman. A clean exit is not retried, and a failure after
+the startup window is not retried. If both attempts fail, it leaves a text
+console and writes /run/refurb/session-failed-<uid>; the tty1 profile hook then
+stays in the login shell instead of starting the same session again.
+
+Verified in GitHub Actions on the published image:
+- cargo test: 107 passed, 0 failed.
+- scripts/check-config.sh: all checks passed.
+- scripts/session-compositor-test.sh: 8 passed, 0 failed.
+- Real Debian 13 chroot (labwc 0.8.3-1, libwlroots-0.18 0.18.2-3): hardware
+  GLES2 without a DRM node exits 1; session-compositor retries once with
+  pixman; real labwc and refurb-shell stay alive under pixman; grim writes a
+  screenshot; direct pixman also works.
+- ISO verify_iso and sha256sum -c passed.
+- QEMU/OVMF (KVM, 2 GB RAM): live desktop starts through the normal hardware
+  attempt; labwc and refurb-shell run; /run/refurb is 1777; no recovery marker.
+- QEMU/SeaBIOS: live desktop starts.
+- QEMU/OVMF Safe Graphics menu entry: kernel command line has
+  module_blacklist=nouveau and no nomodeset; desktop starts.
+- QEMU/OVMF refurb-install over serial into a 12 GB virtio disk completed, and
+  the installed disk booted alone to the desktop. The install test used the
+  account name refurb.
+
+Not verified: physical hardware and real GPU/driver behaviour. This includes
+Craig 2 GB, Larry IdeaPad Slim 3 i3-N305, Dell Inspiron, HP Pavilion 15-cc
+(i7-7500U + HD620 + 940MX; Safe Graphics stays the workaround) and the older
+gaming desktop with red flashes/tearing. QEMU has no real GPU, so it cannot
+prove hardware GL or recovery from a compositor that hangs without exiting.
+The recovery path for a compositor that stays running but draws wrong is
+unchanged.
+
+ISO: reawakening-os-0.3.0-r19.9-amd64.iso, 1,294,565,376 bytes.
+SHA256: d48f70360a32cf2f958b37dd1584435f927cd232791273297acf00eb3e805230.
+
+No in-place upgrade: the installer erases the chosen disk. Back up first.
+r19.7 stays published as the previous fallback. This is a test candidate, not a
+stable release; physical testing and owner acceptance come first.
+
+See docs/round-19-9-session-recovery.md.

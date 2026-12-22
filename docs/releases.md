@@ -4,12 +4,14 @@ Every image this project has built, its recorded hash, and where a copy lives.
 Hashes are the ones published with the release; `releases/*.sha256` holds the
 full per-release report.
 
-**r19.8 is in development on branch `refurb/19.8-usability`; no r19.8 ISO has
-been built or published.** The r19.7 row below remains the current candidate
-and fallback. See `docs/round-19-8.md`.
+**r19.9 is published as a test candidate and prerelease, not a stable release.
+No physical hardware test yet.** It includes the r19.8 usability work and the
+r19.9 session recovery change. The r19.7 release below stays untouched as the
+previous fallback. See `docs/round-19-9-session-recovery.md`.
 
 | Release | Size (bytes) | SHA256 | Published | Local copy |
 |---|---|---|---|---|
+| 0.3.0-r19.9 graphics session recovery: r19.8 usability work (Debian-first Gaming, movable Settings, taller bar, power menu) plus the session supervisor that tries hardware GL first and retries labwc once with `WLR_RENDERER=pixman` after a startup failure; both failures leave a text console and stop tty1 automatic login from looping; boot menus, kernel command line, initramfs, Safe Graphics and Calamares are unchanged; QEMU live UEFI, live BIOS, Safe Graphics and installed-disk boot passed **(prerelease; test candidate, no physical test yet)** | 1,294,565,376 | `d48f70360a32cf2f958b37dd1584435f927cd232791273297acf00eb3e805230` | `v0.3.0-r19.9` — `reawakening-os-0.3.0-r19.9-amd64.iso` | none (release is the copy) |
 | 0.3.0-r19.7 Gaming through Flathub: Steam, Lutris, Heroic and ProtonUp-Qt install without a password via Flatpak (same path as App Store), Debian system components keep the confirmation card and password dialog, i386 is never enabled, per-app Not installed/Installing/Installed/Failed with Retry/Unavailable states refresh on reopen and after installs, accurate 64-bit wording, automatic sign-in checked again (greeter login, re-enable, persistence, live USB locked on); no boot, kernel, Safe Graphics, installer, base, appearance or portal change **(prerelease; test candidate, no physical test yet)** | 1,413,529,600 | `58b967cb8024f25b952b201a79e48f442ee8270fc132f36b3f4f6e038ef56a6c` | `v0.3.0-r19.7` — `reawakening-os-0.3.0-r19.7-amd64.iso` | none (release is the copy) |
 | 0.3.0-r19.6 Flatpak file dialogs through xdg-desktop-portal: the r8 portal masks are removed and the refurb desktop selects the GTK file chooser and wlroots capture backends; Popsicle, GNOME Boxes and Text Editor open/select/save local files, removable USB works and native apps are unchanged; no boot, kernel, kernel parameter, Safe Graphics, installer, base or appearance change; no new package **(prerelease; test candidate, no physical test yet)** | 1,413,529,600 | `eb9b50328a7b30171f044cae68143e5edf31caa935a486da2292c6b514052ba0` | `v0.3.0-r19.6` — `reawakening-os-0.3.0-r19.6-amd64.iso` | none (release is the copy) |
 | 0.3.0-r19.5 Driver Manager, optional gaming setup, automatic sign-in control with a graphical login screen, desktop Rename/Move to Trash verified and the improved welcome page; no boot, kernel, kernel parameter, Safe Graphics or installer change **(prerelease; test candidate, no physical test yet)** | 1,413,529,600 | `fcf58991283030732eb078f5be551c18d130d699d37b9babb0f032d9e8ab6611` | `v0.3.0-r19.5` — `reawakening-os-0.3.0-r19.5-amd64.iso` | none (release is the copy) |
@@ -62,6 +64,21 @@ applies to new images only.
 
 ## How each one was verified
 
+- **r19.9**: published as a prerelease test candidate with the ISO and its
+  `.sha256` report; r19.7 is unchanged. Verified in GitHub Actions: `cargo test`
+  107 passed; `check-config.sh` all passed; session-compositor tests 8 passed;
+  real Debian 13 chroot (labwc 0.8.3, wlroots 0.18.2) hardware GLES2 without a
+  DRM node exits 1, the supervisor retries once with pixman, real labwc and
+  refurb-shell stay up, and grim writes a screenshot; ISO `verify_iso` and
+  `sha256sum -c` passed. QEMU with KVM (Ubuntu 24.04): live UEFI desktop
+  through the hardware attempt, live BIOS desktop, Safe Graphics entry desktop
+  with the nouveau blacklist on the kernel command line, and `refurb-install`
+  over serial into a 12 GB disk followed by a boot of the installed disk alone
+  to the desktop. Not verified: physical hardware and real GPU/driver behaviour
+  (Craig 2 GB, Larry IdeaPad Slim 3, Dell Inspiron, HP Pavilion hybrid NVIDIA,
+  older gaming desktop). QEMU has no real GPU, so it cannot prove hardware GL
+  or recovery from a compositor that hangs without exiting. See
+  `docs/round-19-9-session-recovery.md`.
 - **r19.7**: published as a prerelease with the ISO and its `.sha256` report.
   Verified in QEMU: live ISO boots straight to the desktop and Settings → Sign in
   is locked on (live USB always signs in automatically); full Calamares install

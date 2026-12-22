@@ -1,0 +1,55 @@
+name: r199-labwc-probe
+on:
+  push:
+    branches:
+      - refurb/19.9-boot-compat
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build shell
+        run: cargo build --release --manifest-path shell/refurb-shell/Cargo.toml
+      - name: Run Debian 13 labwc and pixman integration probe
+        run: |
+          docker run --rm -v "$PWD":/src -w /src -e DEBIAN_FRONTEND=noninteractive debian:trixie bash -c '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends labwc libwlroots-0.18 grim procps coreutils grep sed findutils libxkbcommon0 >/dev/null
+            echo "=== versions"
+            labwc --version
+            dpkg-query -W labwc libwlroots-0.18
+            grep -aq wlr_pixman_renderer_create /usr/lib/x86_64-linux-gnu/libwlroots-0.18.so* && echo "pixman symbol present"
+            cp -a distro/config/includes.chroot/. /
+            install -m755 shell/refurb-shell/target/release/refurb-shell /usr/bin/refurb-shell
+            mkdir -p /tmp/rt /tmp/home
+            chmod 700 /tmp/rt
+            export XDG_RUNTIME_DIR=/tmp/rt HOME=/tmp/home XDG_STATE_HOME=/tmp/home/.local/state WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER_ALLOW_SOFTWARE=1
+            echo "=== invalid renderer exit"
+            set +e
+            WLR_RENDERER=invalid labwc > /tmp/invalid.log 2>&1
+            echo "invalid exit=$?"
+            tail -4 /tmp/invalid.log
+            set -e
+            echo "=== session-compositor with failing first renderer"
+            rm -rf /tmp/rt/* /tmp/home/.local/state
+            mkdir -p /tmp/home/.local/state
+            WLR_RENDERER=invalid sh /usr/lib/refurb/session-compositor > /tmp/comp.out 2>&1 &
+            cpid=$!
+            sleep 12
+            echo "compositor alive: $(kill -0 $cpid 2>/dev/null && echo yes || echo no)"
+            ps -eo pid,ppid,comm,args | grep -E "labwc|refurb-shell" | grep -v grep || true
+            echo "=== self-check: direct headless pixman labwc with shell"
+            tail -n 30 /tmp/home/.local/state/refurb/session.log 2>/dev/null || true
+            if ps -eo comm | grep -qx labwc; then
+              echo "=== screenshot"
+              grim /tmp/shot.png && ls -l /tmp/shot.png || echo "grim failed"
+            fi
+            pkill -TERM -x labwc || true
+            sleep 1
+            pkill -KILL -x labwc || true
+            echo "=== session.log tail"
+            tail -n 12 /tmp/home/.local/state/refurb/session.log 2>/dev/null || true
+          '

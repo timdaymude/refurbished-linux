@@ -330,6 +330,9 @@ def login(vm, tag, timeout=900):
         raise Err("serial login did not reach a shell")
     ser.send("stty -echo 2>/dev/null\n")
     time.sleep(0.5)
+    # The serial getty was started from tty2; return the display to the
+    # graphical desktop on tty1 so the screenshot shows the desktop.
+    vm.mon.cmd("sendkey ctrl-alt-f1", 2.0)
 
 
 def guest(ser, cmd, timeout=90):

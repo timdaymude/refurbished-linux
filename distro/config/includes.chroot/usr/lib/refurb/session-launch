@@ -47,4 +47,7 @@ start_audio
 # when there is no sound card, so a machine without audio still logs in.
 [ -x /usr/lib/refurb/refurb-audio ] && /usr/lib/refurb/refurb-audio init >/dev/null 2>&1 || true
 
-exec labwc
+# The compositor runs on hardware GL first. session-compositor retries once
+# with WLR_RENDERER=pixman if labwc exits during startup, and writes the
+# recovery marker that keeps tty1 autologin from looping.
+exec /usr/lib/refurb/session-compositor

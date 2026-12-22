@@ -127,7 +127,7 @@ run 40-wlr-randr.sh wlr-randr
 run_shell 41-drm.sh 'for f in /sys/class/drm/*/status; do printf "%s: %s\n" "$f" "$(cat "$f" 2>/dev/null)"; done'
 run_shell 42-gpu-driver.sh 'lsmod | grep -E "^(i915|amdgpu|nouveau|radeon|virtio_gpu)"; echo; dmesg 2>/dev/null | grep -i -E "i915|amdgpu|nouveau|drm" | tail -60'
 run 43-wayland-info.sh wayland-info
-run_shell 44-renderer.sh 'echo "WLR_RENDERER_ALLOW_SOFTWARE=${WLR_RENDERER_ALLOW_SOFTWARE:-unset}"; echo; dmesg 2>/dev/null | grep -i -E "glx|egl|mesa|softpipe|llvmpipe" | tail -30'
+run_shell 44-renderer.sh 'echo "WLR_RENDERER=${WLR_RENDERER:-unset}"; echo "WLR_RENDERER_ALLOW_SOFTWARE=${WLR_RENDERER_ALLOW_SOFTWARE:-unset}"; echo "software-fallback marker:"; ls -l "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/refurb-session-failed" 2>&1; echo; dmesg 2>/dev/null | grep -i -E "glx|egl|mesa|softpipe|llvmpipe" | tail -30'
 
 say "backlight"
 {

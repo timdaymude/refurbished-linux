@@ -28,5 +28,17 @@ esac
 [ "$(tty 2>/dev/null)" = "/dev/tty1" ] || return 0
 [ -x /usr/bin/refurb-session ] || return 0
 
+# Automatic login must not repeat a desktop start that already failed twice.
+# session-compositor leaves this marker in the runtime directory when hardware
+# GL and the software renderer both failed during startup. Staying in this
+# login shell gives the user a text console with the recovery commands.
+runtime="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if [ -e "$runtime/refurb-session-failed" ]; then
+    printf '\nReawakening OS could not start the desktop.\n'
+    printf 'Diagnostic log: %s/refurb/session.log\n' "${XDG_STATE_HOME:-$HOME/.local/state}"
+    printf 'Type "refurb-session" to try again, "refurb-diag" to collect logs, or "reboot".\n\n'
+    return 0
+fi
+
 export REFURB_SESSION_ACTIVE=1
 exec /usr/bin/refurb-session

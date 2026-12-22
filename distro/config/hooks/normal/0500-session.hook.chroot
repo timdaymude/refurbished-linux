@@ -90,7 +90,8 @@ systemctl set-default graphical.target >/dev/null 2>&1 || true
 
 for program in /usr/lib/refurb/refurb-update \
                /usr/lib/refurb/session-start /usr/lib/refurb/shell-supervisor \
-               /usr/lib/refurb/session-launch /usr/lib/refurb/refurb-control \
+               /usr/lib/refurb/session-launch /usr/lib/refurb/session-compositor \
+               /usr/lib/refurb/refurb-control \
                /usr/lib/refurb/osd-start /usr/lib/refurb/tty1-autologin \
                /usr/lib/refurb/refurb-diag /usr/lib/refurb/refurb-keys \
                /usr/lib/refurb/refurb-cockpit /usr/lib/refurb/session-inhibit \

@@ -1164,6 +1164,68 @@ else
     err "the taskbar height, power menu or workspace indicators are incomplete"
 fi
 
+echo "== r19.9: a failed compositor start retries once with the software renderer"
+COMP="$INC/usr/lib/refurb/session-compositor"
+PROFILE="$INC/etc/profile.d/zz-refurb-desktop.sh"
+# The normal session must still try labwc first, and the session launcher must
+# go through the supervisor instead of exec'ing labwc directly.
+if grep -q 'exec /usr/lib/refurb/session-compositor' "$INC/usr/lib/refurb/session-launch" && \
+   ! grep -q '^exec labwc' "$INC/usr/lib/refurb/session-launch"; then
+    ok "session-launch hands the compositor to session-compositor"
+else
+    err "session-launch still starts labwc without the retry path"
+fi
+if [ -s "$COMP" ] && sh -n "$COMP" && \
+   grep -q 'run_attempt 1 hardware' "$COMP" && \
+   grep -q 'WLR_RENDERER=pixman "$labwc_cmd"' "$COMP" && \
+   grep -q 'run_attempt 2 pixman' "$COMP" && \
+   ! grep -q 'run_attempt 3' "$COMP" && \
+   grep -q "if \[ \"\$elapsed\" -lt \"\$window\" \]; then" "$COMP" && \
+   grep -q "if \[ \"\$attempt_status\" -eq 0 \]; then" "$COMP"; then
+    ok "hardware GL runs first; startup failure retries once with pixman; clean exits are not retried"
+else
+    err "the compositor retry rules are missing or allow more than one retry"
+fi
+if ! grep -qE 'systemctl (reboot|poweroff)|reboot -f|killall|pkill labwc' "$COMP"; then
+    ok "the recovery path has no automatic reboot and no compositor watchdog"
+else
+    err "the recovery path reboots or kills the compositor on its own"
+fi
+if grep -q 'wlr_pixman_renderer_create' "$COMP" && \
+   grep -q 'software renderer (pixman) is not available' "$COMP"; then
+    ok "the pixman retry checks the installed wlroots library first"
+else
+    err "the pixman retry does not check that wlroots supports it"
+fi
+if grep -q 'refurb-session-failed' "$COMP" && \
+   grep -q 'refurb-session' "$COMP" && grep -q 'refurb-diag' "$COMP" && \
+   grep -q 'refurb-session-failed' "$PROFILE" && \
+   grep -q 'could not start the desktop' "$PROFILE"; then
+    ok "both failures write a recovery marker and the console gives retry, diagnostics and reboot steps"
+else
+    err "the recovery marker or the console recovery message is missing"
+fi
+marker_line=$(grep -n 'refurb-session-failed' "$PROFILE" | head -1 | cut -d: -f1)
+exec_line=$(grep -n 'exec /usr/bin/refurb-session' "$PROFILE" | head -1 | cut -d: -f1)
+if [ -n "$marker_line" ] && [ -n "$exec_line" ] && [ "$marker_line" -lt "$exec_line" ] && \
+   sed -n "${marker_line},${exec_line}p" "$PROFILE" | grep -q 'return 0'; then
+    ok "tty1 autologin stays in a text shell when the recovery marker exists"
+else
+    err "tty1 autologin would start the failed desktop again in a loop"
+fi
+if grep -q '/usr/lib/refurb/session-compositor' "$DISTRO/config/hooks/normal/0500-session.hook.chroot" && \
+   grep -q 'shell-supervisor /usr/bin/refurb-shell' "$INC/etc/xdg/labwc/autostart" && \
+   [ -s "$ROOT/scripts/session-compositor-test.sh" ]; then
+    ok "the build makes the supervisor executable, the Rust shell autostart is unchanged, and the simulated test exists"
+else
+    err "the supervisor is not executable in the image, the shell autostart changed, or the test is missing"
+fi
+if grep -q 'WLR_RENDERER=${WLR_RENDERER:-unset}' "$INC/usr/lib/refurb/refurb-diag" && \
+   grep -q 'refurb-session-failed' "$INC/usr/lib/refurb/refurb-diag"; then
+    ok "refurb-diag records the renderer choice and the recovery marker"
+else
+    err "refurb-diag does not record the software-fallback state"
+fi
 if [ "$fail" -eq 0 ]; then
     echo ""
     echo "check-config: all checks passed"

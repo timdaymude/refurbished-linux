@@ -1,0 +1,156 @@
+#!/bin/sh
+# Run the session compositor, with one software-rendering retry on startup.
+#
+# The normal session always tries hardware GL first. If labwc exits with an
+# error inside the startup window, this script logs the failure, its output and
+# some graphics facts, then tries once more with WLR_RENDERER=pixman. It never
+# makes a third attempt. A clean exit (status 0) ends the session and is not
+# retried. A compositor that ran longer than the window is not retried here.
+#
+# When both attempts fail, the user gets a text console with the log path and
+# the recovery commands. A marker in XDG_RUNTIME_DIR stops tty1 autologin from
+# starting the same broken session again. It disappears at the next boot and
+# is cleared by the next start.
+set -u
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+state_dir=${XDG_STATE_HOME:-$HOME/.local/state}/refurb
+mkdir -p "$state_dir" 2>/dev/null || state_dir=$runtime
+log="$state_dir/session.log"
+marker="$runtime/refurb-session-failed"
+
+# Test hooks: a stub compositor and a short startup window. The defaults are
+# the real labwc and 20 seconds.
+labwc_cmd=${REFURB_LABWC:-labwc}
+window=${REFURB_STARTUP_WINDOW:-20}
+case "$window" in ''|*[!0-9]*) window=20 ;; esac
+
+# A new start, automatic or manual (`refurb-session`), clears the old marker.
+rm -f "$marker" 2>/dev/null || true
+
+log_line() {
+    printf '%s %s\n' "$(date -Is 2>/dev/null || echo now)" "$*" >>"$log" 2>/dev/null || true
+}
+
+trim_log() {
+    if [ -f "$log" ] && [ "$(wc -l <"$log" 2>/dev/null || echo 0)" -gt 400 ]; then
+        tail -n 200 "$log" >"$log.tmp" 2>/dev/null && mv "$log.tmp" "$log" 2>/dev/null || true
+    fi
+}
+
+now() {
+    read -r up _ </proc/uptime 2>/dev/null || up=0
+    printf '%s\n' "${up%.*}"
+}
+
+# Debian 13's wlroots 0.18 exports the pixman renderer. Check the installed
+# library before offering the retry, so a build without it fails cleanly.
+renderer_supported() {
+    if [ -n "${REFURB_WLROOTS_LIB:-}" ]; then
+        grep -aq 'wlr_pixman_renderer_create' "$REFURB_WLROOTS_LIB" 2>/dev/null
+        return
+    fi
+    for lib in /usr/lib/*/libwlroots*.so* /usr/lib/libwlroots*.so*; do
+        [ -f "$lib" ] || continue
+        grep -aq 'wlr_pixman_renderer_create' "$lib" 2>/dev/null && return 0
+    done
+    return 1
+}
+
+# Small, bounded facts for the log. The full output of labwc is already in the
+# session log; this adds the GPU driver, connector state and the last kernel
+# graphics messages. Only called after a failed attempt.
+log_failure_facts() {
+    {
+        printf -- '---- graphics facts ----\n'
+        printf 'WLR_RENDERER=%s WLR_RENDERER_ALLOW_SOFTWARE=%s XDG_SESSION_TYPE=%s\n' \
+            "${WLR_RENDERER:-unset}" "${WLR_RENDERER_ALLOW_SOFTWARE:-unset}" "${XDG_SESSION_TYPE:-unset}"
+        for path in /sys/class/drm/card*/device/driver; do
+            [ -e "$path" ] || continue
+            drv=$(readlink -f "$path" 2>/dev/null || true)
+            printf 'gpu %s driver %s\n' "${path#/sys/class/drm/}" "${drv##*/}"
+        done
+        for path in /sys/class/drm/card*-*/status; do
+            [ -f "$path" ] || continue
+            printf 'connector %s %s\n' "${path#/sys/class/drm/}" "$(cat "$path" 2>/dev/null)"
+        done
+        if command -v journalctl >/dev/null 2>&1; then
+            printf -- '-- kernel GPU messages (last 20) --\n'
+            journalctl -k -b --no-pager 2>/dev/null | \
+                grep -iE 'drm|i915|xe|amdgpu|radeon|nouveau|pixman|egl|gles|llvmpipe' | \
+                tail -n 20
+        fi
+    } >>"$log" 2>&1 || true
+}
+
+# One foreground attempt: a working desktop gets no extra delay and no monitor
+# process. The exit status and elapsed time land in global variables because
+# POSIX sh has no local variables.
+run_attempt() {
+    attempt=$1
+    renderer=$2
+    started=$(now)
+    log_line "compositor attempt $attempt/2 starting (renderer: $renderer)"
+    if [ "$renderer" = pixman ]; then
+        WLR_RENDERER=pixman "$labwc_cmd" >>"$log" 2>&1
+    else
+        "$labwc_cmd" >>"$log" 2>&1
+    fi
+    attempt_status=$?
+    elapsed=$(( $(now) - started ))
+    [ "$elapsed" -lt 0 ] && elapsed=0
+    log_line "compositor attempt $attempt/2 exited with status $attempt_status after ${elapsed}s (renderer: $renderer)"
+}
+
+# Both attempts failed during startup: leave a text console, not a loop.
+recover() {
+    log_failure_facts
+    trim_log
+    log_line "both compositor attempts failed during startup; leaving a text console"
+    if ! : >"$marker" 2>/dev/null; then
+        log_line "warning: could not write the recovery marker $marker"
+    fi
+    printf '\nReawakening OS could not start the desktop.\n'
+    printf 'The session tried hardware graphics and software rendering once each.\n'
+    printf 'Diagnostic log: %s\n' "$log"
+    printf 'Type "refurb-session" to try again, "refurb-diag" to collect logs, or "reboot".\n\n'
+}
+
+run_attempt 1 hardware
+if [ "$attempt_status" -eq 0 ]; then
+    trim_log
+    log_line "compositor exited cleanly; session ending"
+    exit 0
+fi
+
+if [ "$elapsed" -lt "$window" ]; then
+    # Unexpected exit during startup. The common cause is GL or renderer setup,
+    # so make exactly one retry with the software renderer.
+    log_failure_facts
+    if renderer_supported; then
+        log_line "startup failed; retrying once with WLR_RENDERER=pixman"
+        run_attempt 2 pixman
+        if [ "$attempt_status" -eq 0 ]; then
+            trim_log
+            log_line "compositor exited cleanly on the software renderer; session ending"
+            exit 0
+        fi
+        if [ "$elapsed" -lt "$window" ]; then
+            recover
+            exit 1
+        fi
+        trim_log
+        log_line "software-renderer session ended after startup (status $attempt_status); not retrying"
+        exit "$attempt_status"
+    fi
+    log_line "software renderer (pixman) is not available in this wlroots build; not retrying"
+    recover
+    exit 1
+fi
+
+trim_log
+log_line "compositor ended after startup (status $attempt_status); not retrying"
+exit "$attempt_status"

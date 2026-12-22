@@ -28,8 +28,9 @@ export GTK_THEME=Adwaita:dark
 export QT_STYLE_OVERRIDE=Adwaita-Dark
 
 # Machines with no usable GPU (virtual machines, very old integrated graphics)
-# must still get a desktop: let wlroots fall back to a software renderer
-# instead of refusing to start. Hardware GL is used whenever it exists.
+# must still get a desktop: allow wlroots to use software GL. Hardware GL is
+# used whenever it exists. If labwc still cannot start, session-compositor
+# retries once with WLR_RENDERER=pixman.
 export WLR_RENDERER_ALLOW_SOFTWARE=1
 # libseat is not pinned to seatd any more: with a real logind session its
 # default order (logind first, seatd as fallback) is exactly right.

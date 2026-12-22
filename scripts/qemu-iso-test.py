@@ -210,35 +210,97 @@ class VM:
         shutil.rmtree(self.tmp, ignore_errors=True)
 
 
+KEYMAP = {" ": "spc", "-": "minus", "@": "shift-2", ".": "dot",
+          "/": "slash", "_": "shift-minus", ":": "shift-semicolon"}
+
+
+def send_text(vm, text):
+    for ch in text:
+        if ch == "\n":
+            key = "ret"
+        elif ch.isalpha():
+            key = ch.lower() if ch.islower() else "shift-" + ch.lower()
+        elif ch.isdigit():
+            key = ch
+        elif ch in KEYMAP:
+            key = KEYMAP[ch]
+        else:
+            raise Err(f"no key for {ch!r}")
+        vm.mon.send(f"sendkey {key} 40\n")
+        time.sleep(0.09)
+    time.sleep(0.4)
+    vm.mon.pump()
+
+
+def start_serial(vm, tag):
+    # The live desktop logs in on tty1. The serial port has no getty, so switch
+    # to tty2, log in, and start serial-getty@ttyS0. If tty2 does not take the
+    # keys, fall back to Super+Return (the Terminal shortcut) on the desktop.
+    cmd = "sudo systemctl start serial-getty@ttyS0\n"
+    vm.mon.cmd("sendkey ctrl-alt-f2", 3.0)
+    try:
+        vm.shot(f"{tag}-tty2.png")
+    except Err as exc:
+        print(f"{tag}: tty2 screendump failed: {exc}", flush=True)
+    send_text(vm, "refurb\n")
+    time.sleep(1.5)
+    send_text(vm, "\n")
+    time.sleep(2.5)
+    try:
+        vm.shot(f"{tag}-tty2-shell.png")
+    except Err:
+        pass
+    send_text(vm, cmd)
+    if vm.ser.wait(r"login:\s*", 25):
+        return True
+    print(f"{tag}: tty2 did not start the serial getty; trying the desktop terminal", flush=True)
+    vm.mon.cmd("sendkey ctrl-alt-f1", 3.0)
+    vm.mon.cmd("sendkey meta_l-ret", 4.0)
+    try:
+        vm.shot(f"{tag}-terminal.png")
+    except Err:
+        pass
+    send_text(vm, cmd)
+    return vm.ser.wait(r"login:\s*", 30)
+
+
 def login(vm, tag, timeout=900):
     ser = vm.ser
-    end = time.time() + timeout
-    last_shot = 0.0
-    n = 0
-    while time.time() < end:
-        if ser.wait(r"login:\s*", 1):
-            break
-        if vm.p.poll() is not None:
-            try:
-                vm.shot(f"{tag}-exit.png")
-            except Err:
-                pass
-            raise Err(f"QEMU exited with code {vm.p.returncode} before login prompt")
-        if time.time() - last_shot >= 45:
+    if not ser.wait(r"login:\s*", 2):
+        end = time.time() + timeout
+        n = 0
+        got = False
+        while time.time() < end:
+            if vm.p.poll() is not None:
+                try:
+                    vm.shot(f"{tag}-exit.png")
+                except Err:
+                    pass
+                raise Err(f"QEMU exited with code {vm.p.returncode} before the desktop")
             n += 1
             try:
                 st = vm.shot(f"{tag}-wait-{n}.png")
-                tail = ser.text().strip().splitlines()[-2:]
-                print(f"{tag}: waiting for login, screen={st} serial={tail}", flush=True)
             except Err as exc:
-                print(f"{tag}: waiting for login, screendump failed: {exc}", flush=True)
-            last_shot = time.time()
-    else:
-        try:
-            vm.shot(f"{tag}-timeout.png")
-        except Err:
-            pass
-        raise Err("no serial login prompt")
+                print(f"{tag}: screendump failed: {exc}", flush=True)
+                time.sleep(10)
+                continue
+            print(f"{tag}: waiting, screen={st}", flush=True)
+            if st["nonblack"] >= 0.20 and st["colors"] >= 12:
+                print(f"{tag}: desktop is on screen; starting a serial getty", flush=True)
+                if start_serial(vm, tag):
+                    got = True
+                    break
+                try:
+                    vm.shot(f"{tag}-serial-fail.png")
+                except Err:
+                    pass
+                raise Err("desktop is up but the serial getty did not start")
+            if ser.wait(r"login:\s*", 1):
+                got = True
+                break
+            time.sleep(9)
+        if not got:
+            raise Err("no desktop or serial login prompt")
     time.sleep(0.5)
     ser.send("refurb\n")
     time.sleep(1.5)

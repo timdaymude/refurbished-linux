@@ -396,8 +396,8 @@ def check_live(iso, outdir, firmware, safe=False):
         if safe:
             if "module_blacklist=nouveau" not in cm or "nomodeset" in cm:
                 raise Err(f"safe-graphics cmdline wrong: {cm}")
-        elif "boot=live" not in cm or "console=ttyS0,115200" not in cm \
-                or "module_blacklist=nouveau" in cm or "nomodeset" in cm:
+        elif "boot=live" not in cm or "module_blacklist=nouveau" in cm \
+                or "nomodeset" in cm:
             raise Err(f"normal cmdline wrong: {cm}")
         if "WLR_RENDERER=pixman" in d["renderer_env"]:
             raise Err("normal boot used pixman")

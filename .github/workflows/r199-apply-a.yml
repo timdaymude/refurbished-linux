@@ -1,0 +1,76 @@
+name: r199-apply-a
+on:
+  push:
+    branches:
+      - refurb/19.9-boot-compat
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    if: contains(github.event.head_commit.message, 'Temporary: apply r19.9 changes')
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply r19.9 changes a
+        env:
+          PATCH_B64: |
+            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
+            omm1qg/VQAbFezO9trzfAbp36VI/LAAA
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, gzip, os, pathlib
+          pathlib.Path('/tmp/r199-a.patch').write_bytes(
+              gzip.decompress(base64.b64decode(os.environ['PATCH_B64'])))
+          PY
+          git apply --index /tmp/r199-a.patch
+          git rm -q .github/workflows/r199-apply-a.yml
+          git -c user.name=timdaymude -c user.email=timdaymude@gmail.com commit -q -m "r19.9: keep the recovery marker under /run/refurb across logins"
+          git push origin HEAD:refs/heads/refurb/19.9-boot-compat

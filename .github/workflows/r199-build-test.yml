@@ -7,7 +7,7 @@ permissions:
   contents: write
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 330
     if: contains(github.event.head_commit.message, 'Temporary build and verify the r19.9 ISO')
     steps:
@@ -212,9 +212,9 @@ jobs:
 
           Verified in GitHub Actions on this image:
           - cargo test, scripts/check-config.sh and scripts/session-compositor-test.sh passed.
-          - Debian 13 chroot with labwc 0.8.3-1 and wlroots 0.18.2: invalid renderer
-            exits non-zero; session-compositor retries once with pixman; real labwc
-            and refurb-shell stay up under headless pixman; grim takes a screenshot.
+          - Debian 13 chroot with labwc 0.8.3-1 and wlroots 0.18.2: hardware GLES2
+            without a DRM node exits 1; session-compositor retries once with pixman;
+            real labwc and refurb-shell stay up under headless pixman; grim takes a screenshot.
           - QEMU (UEFI, 2 GB): live desktop starts through the normal hardware path.
           - QEMU (legacy BIOS): live desktop starts.
           - QEMU (UEFI, Safe Graphics menu entry): kernel command line carries the

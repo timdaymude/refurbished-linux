@@ -8,7 +8,7 @@ permissions:
 jobs:
   apply:
     runs-on: ubuntu-latest
-    if: contains(github.event.head_commit.message, 'Temporary: apply r19.9 changes')
+    if: contains(github.event.head_commit.message, 'apply r19.9 changes')
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,7 +16,7 @@ jobs:
       - name: Apply r19.9 changes a
         env:
           PATCH_B64: |
-            H4sIADPOKWsC/9Va63PbNhL/zr8CVd3GjkTqET/lSyYvp/VMEucU53I3bceCSEjimCJUArTiJvnfu7sA+LLkOG3vpucPtkkCi8U+f7tAFE+nzP
+            H4sIAJjOKWsC/9Va63PbNhL/zr8CVd3GjkTqET/lSyYvp/VMEucU53I3bceCSEjimCJUArTiJvnfu7sA+LLkOG3vpucPtkkCi8U+f7tAFE+nzP
             dnsWa8G8VKZ7IbynQaz7pxGiZ5JFQQzjMpdTdXWTeJJ91MTPNs0lVCqVimfigXS6liLTM2+bMUvDiNxAcWRtNpb/8wCPjeUX93L2L9Xu9gb8/z
             ff/Pc+m12+2/gNPHj5l/2OkfsfZhZ7DPHj/22LcsEzqLRRSwJ6wiFj3nmmU8ZYlMZ4KeU/gl2Aq2K1csViyV2k1mc5GJAKghwfdzkbKJ1HPGtR
             aLpVZsyuOkQ9NzBcRmAt5xpsUHDWumSiZIFybgiETO2JLj7DTy/G/pXSZCeSWya+RwAe8Vcrvg2SUQi1P27+c/XIzevT4/fXVy8fx0xJSWS8W0

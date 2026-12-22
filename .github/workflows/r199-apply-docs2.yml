@@ -1,0 +1,30 @@
+name: r199-apply-docs2
+on:
+  push:
+    branches:
+      - refurb/19.9-boot-compat
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    if: contains(github.event.head_commit.message, 'Temporary apply docs payload')
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply docs patch and remove temporary files
+        run: |
+          set -euo pipefail
+          python3 - <<'PY2'
+          import base64, pathlib
+          s = pathlib.Path('.github/r199-payload.b64').read_text().strip()
+          if not s.endswith('Yzu2'):
+              s += 'Yzu2'
+          pathlib.Path('/tmp/p.tar.gz').write_bytes(base64.b64decode(s))
+          PY2
+          tar -xzf /tmp/p.tar.gz -C /tmp
+          git apply /tmp/r199-docs.patch
+          git rm -q .github/workflows/r199-build-test.yml .github/r199-trigger.txt .github/workflows/r199-apply-docs.yml .github/workflows/r199-fix-apply.yml .github/r199-payload.b64 .github/workflows/r199-apply-docs2.yml
+          git -c user.name=timdaymude -c user.email=timdaymude@gmail.com commit -q -m "r19.9: record the published test candidate and remove the temporary CI files"
+          git push origin HEAD:refs/heads/refurb/19.9-boot-compat

@@ -164,6 +164,7 @@ jobs:
         timeout-minutes: 50
         run: |
           set -eux
+          sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-system-x86 ovmf >/dev/null
           ISO=reawakening-os-0.3.0-r19.9-amd64.iso
           python3 scripts/qemu-iso-test.py --iso "$ISO" --outdir test-out --mode live-uefi

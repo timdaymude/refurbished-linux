@@ -427,16 +427,20 @@ def run_install(iso, outdir):
     vm = VM(inst, iso=iso, firmware="uefi", disk=disk)
     try:
         login(vm, "install")
-        ans = "erase vda\\ntestuser\\nTest User\\nrewak-test\\nrefurb1234\\nrefurb1234\\nn\\nn\\n"
+        # Use the live account name (refurb) for the installed account, so the
+        # installer updates that account instead of deleting it.
+        ans = "erase vda\\nrefurb\\nTest User\\nrewak-test\\nrefurb1234\\nrefurb1234\\nn\\nn\\nn\\n"
         out = guest(vm.ser, f"printf '{ans}' | sudo refurb-install --uefi /dev/vda; echo INSTALL_RC=$?",
                     2400)
         d["installer_tail"] = out[-3000:]
         if "INSTALL_RC=0" not in out or "Reawakening OS is installed" not in out:
+            print(f"install-uefi: installer output tail:\n{out[-1500:]}", flush=True)
             raise Err("refurb-install failed")
         d["installed_files"] = guest(
             vm.ser, "sudo mount /dev/vda2 /mnt && ls -l /mnt/usr/lib/refurb/session-compositor "
                     "/mnt/usr/lib/tmpfiles.d/refurb-session.conf /mnt/usr/lib/refurb/refurb-install 2>&1; "
-                    "grep GRUB_CMDLINE_LINUX_DEFAULT /mnt/etc/default/grub; sudo umount /mnt")
+                    "grep GRUB_CMDLINE_LINUX_DEFAULT /mnt/etc/default/grub; "
+                    "grep -c '^refurb:' /mnt/etc/shadow; sudo umount /mnt")
         saved = inst / "ovmf-vars.fd"
         shutil.copyfile(vm.vars_copy, saved)
         try:

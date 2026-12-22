@@ -54,6 +54,8 @@ jobs:
           sudo env DEBOOTSTRAP_DIR="$PWD/.toolbox/usr/share/debootstrap" \
             ./.toolbox/usr/sbin/debootstrap --variant=minbase $KEY trixie /opt/trixie http://deb.debian.org/debian
           sudo mount --bind /dev /opt/trixie/dev
+          sudo mount --bind /dev/pts /opt/trixie/dev/pts
+          sudo mount --bind /dev/shm /opt/trixie/dev/shm
           sudo mount -t proc proc /opt/trixie/proc
           sudo mount -t sysfs sys /opt/trixie/sys
           sudo chroot /opt/trixie bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq --no-install-recommends labwc libwlroots-0.18 grim procps coreutils grep sed libxkbcommon0 util-linux ca-certificates >/dev/null'
@@ -119,7 +121,7 @@ jobs:
           echo "fallback screenshot ok"
           kill -TERM -x labwc 2>/dev/null || true
           sleep 1
-          pkill -KILL -f 'shell-supervisor|refurb-shell|labwc|mako|osd-start' 2>/dev/null || true
+          pkill -KILL -f 'shell-supervisor|refurb-shell|refurb-session|session-inhibit|labwc|mako|osd-start' 2>/dev/null || true
           wait "$cpid" 2>/dev/null || true
           echo "=== direct pixman labwc"
           rm -rf /tmp/rt/* "$XDG_STATE_HOME"
@@ -136,11 +138,11 @@ jobs:
           ls -l /tmp/shot2.png
           kill -TERM -x labwc 2>/dev/null || true
           sleep 1
-          pkill -KILL -f 'shell-supervisor|refurb-shell|labwc|mako|osd-start' 2>/dev/null || true
+          pkill -KILL -f 'shell-supervisor|refurb-shell|refurb-session|session-inhibit|labwc|mako|osd-start' 2>/dev/null || true
           echo "=== real labwc/pixman integration PASS"
           SH
           sudo chroot /opt/trixie bash /tmp/probe.sh
-          sudo umount /opt/trixie/sys /opt/trixie/proc /opt/trixie/dev || true
+          sudo umount -R /opt/trixie || true
           sudo rm -rf /opt/trixie
 
       - name: Build the r19.9 ISO

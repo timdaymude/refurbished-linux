@@ -1,0 +1,242 @@
+name: r199-build-test
+on:
+  push:
+    branches:
+      - refurb/19.9-boot-compat
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    if: contains(github.event.head_commit.message, 'Temporary build and verify the r19.9 ISO')
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Free runner disk space
+        run: |
+          set -e
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/Android /opt/hostedtoolcache /usr/share/swift /usr/local/share/chromium /opt/google /usr/lib/firefox /usr/local/.ghcup /usr/local/go || true
+          sudo journalctl --vacuum-size=50M || true
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          df -h /
+          unshare -r true
+          echo "userns ok"
+
+      - name: Automated checks
+        run: |
+          set -eux
+          sh scripts/session-compositor-test.sh
+          sh scripts/check-config.sh
+          cargo test --manifest-path shell/refurb-shell/Cargo.toml 2>&1 | tail -15
+          cargo build --release --manifest-path shell/refurb-shell/Cargo.toml 2>&1 | tail -5
+          ./scripts/build-shell.sh 2>&1 | tail -5
+
+      - name: Toolbox for the ISO build
+        run: |
+          set -eux
+          ./scripts/mkiso.sh toolbox
+          ls -l .toolbox/usr/sbin/debootstrap
+
+      - name: Real labwc and pixman integration on Debian 13
+        timeout-minutes: 30
+        run: |
+          set -eux
+          KEY=""
+          if [ -s .toolbox/usr/share/keyrings/debian-archive-keyring.gpg ]; then
+            KEY="--keyring=$PWD/.toolbox/usr/share/keyrings/debian-archive-keyring.gpg"
+          else
+            KEY="--no-check-gpg"
+          fi
+          sudo env DEBOOTSTRAP_DIR="$PWD/.toolbox/usr/share/debootstrap" \
+            ./.toolbox/usr/sbin/debootstrap --variant=minbase $KEY trixie /opt/trixie http://deb.debian.org/debian
+          sudo mount --bind /dev /opt/trixie/dev
+          sudo mount -t proc proc /opt/trixie/proc
+          sudo mount -t sysfs sys /opt/trixie/sys
+          sudo chroot /opt/trixie bash -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq --no-install-recommends labwc libwlroots-0.18 grim procps coreutils grep sed libxkbcommon0 util-linux ca-certificates >/dev/null'
+          sudo cp -a distro/config/includes.chroot/. /opt/trixie/
+          sudo install -D -m755 shell/refurb-shell/target/release/refurb-shell /opt/trixie/usr/bin/refurb-shell
+          sudo mkdir -p /opt/trixie/run/refurb
+          sudo chmod 1777 /opt/trixie/run/refurb
+          sudo chroot /opt/trixie useradd -m -u 1000 -s /bin/bash tester
+          sudo tee /opt/trixie/tmp/probe.sh >/dev/null <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          export HOME=/home/tester XDG_RUNTIME_DIR=/tmp/rt XDG_STATE_HOME=/home/tester/.local/state
+          export XDG_SESSION_TYPE=wayland WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1
+          export WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER_ALLOW_SOFTWARE=1
+          export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+          mkdir -p /tmp/rt "$XDG_STATE_HOME" /run/refurb
+          chown tester:tester /tmp/rt
+          chown -R tester:tester /home/tester
+          chmod 700 /tmp/rt
+          as_tester() {
+            setpriv --reuid=tester --regid=tester --init-groups env \
+              HOME="$HOME" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" XDG_STATE_HOME="$XDG_STATE_HOME" \
+              XDG_SESSION_TYPE=wayland WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=1 \
+              WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER_ALLOW_SOFTWARE=1 PATH="$PATH" "$@"
+          }
+          echo "=== versions"
+          labwc --version
+          dpkg-query -W labwc libwlroots-0.18
+          grep -aq wlr_pixman_renderer_create /usr/lib/x86_64-linux-gnu/libwlroots-0.18.so* && echo "pixman symbol present"
+          echo "=== invalid renderer labwc exit"
+          set +e
+          as_tester env WLR_RENDERER=invalid timeout 20 labwc >/tmp/invalid.log 2>&1
+          rc=$?
+          set -e
+          echo "invalid labwc exit=$rc"
+          tail -n 8 /tmp/invalid.log || true
+          test "$rc" -ne 0
+          test "$rc" -ne 124
+          echo "=== supervisor fallback with real labwc"
+          rm -rf /tmp/rt/* "$XDG_STATE_HOME" /run/refurb/session-failed-*
+          mkdir -p "$XDG_STATE_HOME"
+          chown -R tester:tester /home/tester
+          as_tester env WLR_RENDERER=invalid sh /usr/lib/refurb/session-compositor >/tmp/comp.out 2>&1 &
+          cpid=$!
+          alive=0
+          for i in $(seq 1 80); do
+            if pgrep -x labwc >/dev/null && pgrep -x refurb-shell >/dev/null; then alive=1; break; fi
+            kill -0 "$cpid" 2>/dev/null || break
+            sleep 0.5
+          done
+          echo "fallback alive=$alive"
+          pgrep -a labwc || true
+          pgrep -a refurb-shell || true
+          cat /home/tester/.local/state/refurb/session.log || true
+          test "$alive" = 1
+          test ! -e /run/refurb/session-failed-1000
+          grep -q 'retrying once with WLR_RENDERER=pixman' /home/tester/.local/state/refurb/session.log
+          grep -q 'attempt 2/2 starting (renderer: pixman)' /home/tester/.local/state/refurb/session.log
+          lpid=$(pgrep -x labwc | head -1)
+          as_tester sh -c "tr '\\000' '\\n' </proc/$lpid/environ | grep -qx 'WLR_RENDERER=pixman'"
+          as_tester timeout 20 grim /tmp/shot.png
+          ls -l /tmp/shot.png
+          echo "fallback screenshot ok"
+          kill -TERM -x labwc 2>/dev/null || true
+          sleep 1
+          pkill -KILL -f 'shell-supervisor|refurb-shell|labwc|mako|osd-start' 2>/dev/null || true
+          wait "$cpid" 2>/dev/null || true
+          echo "=== direct pixman labwc"
+          rm -rf /tmp/rt/* "$XDG_STATE_HOME"
+          mkdir -p "$XDG_STATE_HOME"
+          chown -R tester:tester /home/tester /tmp/rt
+          as_tester env WLR_RENDERER=pixman labwc >/tmp/direct.log 2>&1 &
+          for i in $(seq 1 40); do
+            if pgrep -x labwc >/dev/null && pgrep -x refurb-shell >/dev/null; then break; fi
+            sleep 0.5
+          done
+          pgrep -a labwc
+          pgrep -a refurb-shell
+          as_tester timeout 20 grim /tmp/shot2.png
+          ls -l /tmp/shot2.png
+          kill -TERM -x labwc 2>/dev/null || true
+          sleep 1
+          pkill -KILL -f 'shell-supervisor|refurb-shell|labwc|mako|osd-start' 2>/dev/null || true
+          echo "=== real labwc/pixman integration PASS"
+          SH
+          sudo chroot /opt/trixie bash /tmp/probe.sh
+          sudo umount /opt/trixie/sys /opt/trixie/proc /opt/trixie/dev || true
+          sudo rm -rf /opt/trixie
+
+      - name: Build the r19.9 ISO
+        timeout-minutes: 160
+        run: |
+          set -eux
+          mkdir -p .build
+          rustc --crate-type cdylib -O -o .build/libchownshim.so scripts/chown-shim.rs
+          RELEASE=r19.9 ./scripts/mkiso.sh all
+          ISO=reawakening-os-0.3.0-r19.9-amd64.iso
+          ls -l "$ISO" "$ISO.sha256"
+          sha256sum -c "$ISO.sha256"
+          rm -rf .build .toolbox shell/refurb-shell/target
+          df -h /
+
+      - name: QEMU live boot, UEFI and BIOS
+        timeout-minutes: 50
+        run: |
+          set -eux
+          sudo apt-get install -y -qq qemu-system-x86 ovmf >/dev/null
+          ISO=reawakening-os-0.3.0-r19.9-amd64.iso
+          python3 scripts/qemu-iso-test.py --iso "$ISO" --outdir test-out --mode live-uefi
+          python3 scripts/qemu-iso-test.py --iso "$ISO" --outdir test-out --mode live-bios
+
+      - name: QEMU Safe Graphics boot
+        timeout-minutes: 35
+        run: |
+          set -eux
+          python3 scripts/qemu-iso-test.py --iso reawakening-os-0.3.0-r19.9-amd64.iso --outdir test-out --mode safe-uefi
+
+      - name: QEMU installed-system boot
+        timeout-minutes: 100
+        run: |
+          set -eux
+          python3 scripts/qemu-iso-test.py --iso reawakening-os-0.3.0-r19.9-amd64.iso --outdir test-out --mode install-uefi
+
+      - name: Upload test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: r199-test-evidence
+          path: test-out
+          if-no-files-found: warn
+
+      - name: Publish prerelease test candidate
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eux
+          ISO=reawakening-os-0.3.0-r19.9-amd64.iso
+          SHA=$(cut -d' ' -f1 "$ISO.sha256")
+          SIZE=$(stat -c %s "$ISO")
+          cat > /tmp/notes.md <<EOF
+          Reawakening OS 0.3.0-r19.9 test candidate: graphics session recovery.
+
+          TEST CANDIDATE, NOT A STABLE RELEASE. No physical hardware test yet.
+          r19.7 stays published as the previous release fallback.
+
+          Changes: r19.8 usability work (Debian-first Gaming, movable Settings,
+          taller bar, power menu) plus r19.9 session recovery. session-compositor
+          runs labwc on hardware GL first and retries once with WLR_RENDERER=pixman
+          if labwc exits during the first 20 seconds. Both failures leave a text
+          console and write /run/refurb/session-failed-<uid>; tty1 autologin then
+          stays in a login shell instead of looping. GRUB, boot menus, kernel
+          parameters, initramfs, Safe Graphics behaviour and Calamares are unchanged.
+
+          Verified in GitHub Actions on this image:
+          - cargo test, scripts/check-config.sh and scripts/session-compositor-test.sh passed.
+          - Debian 13 chroot with labwc 0.8.3-1 and wlroots 0.18.2: invalid renderer
+            exits non-zero; session-compositor retries once with pixman; real labwc
+            and refurb-shell stay up under headless pixman; grim takes a screenshot.
+          - QEMU (UEFI, 2 GB): live desktop starts through the normal hardware path.
+          - QEMU (legacy BIOS): live desktop starts.
+          - QEMU (UEFI, Safe Graphics menu entry): kernel command line carries the
+            nouveau blacklist and the desktop starts.
+          - QEMU (UEFI, 12 GB disk): refurb-install over serial completes; the disk
+            boots alone to the installed desktop.
+          - ISO verify_iso passed; sha256 of the uploaded image is below.
+
+          Not verified: physical hardware and real GPU/driver behaviour (Craig 2 GB,
+          Larry IdeaPad Slim 3, Dell Inspiron, HP Pavilion hybrid NVIDIA, older
+          gaming desktop with red flashes/tearing). QEMU has no real GPU; it cannot
+          prove hardware GL or that a hanging compositor recovers. The recovery
+          path for a compositor that stays running but draws wrong is unchanged.
+
+          ISO: $ISO
+          Bytes: $SIZE
+          SHA256: $SHA
+
+          No in-place upgrade; the installer erases the chosen disk. Back up first.
+          See docs/round-19-9-session-recovery.md.
+          EOF
+          gh release create v0.3.0-r19.9 "$ISO" "$ISO.sha256" \
+            --prerelease --target "$(git rev-parse HEAD)" \
+            --title "Reawakening OS 0.3.0-r19.9 test candidate" \
+            --notes-file /tmp/notes.md
+          gh release view v0.3.0-r19.9 --json tagName,isPrerelease,isDraft,assets
+          gh release view v0.3.0-r19.7 --json tagName,isPrerelease,assets
